@@ -12,6 +12,10 @@ from io import StringIO
 from urllib.parse import quote
 from datetime import datetime, timedelta, timezone
 from aiohttp import web
+from dotenv import load_dotenv
+
+load_dotenv()
+
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.types import Message, CallbackQuery, BufferedInputFile
 from aiogram.filters import Command, StateFilter
