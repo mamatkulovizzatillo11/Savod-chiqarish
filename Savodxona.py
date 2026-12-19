@@ -35,15 +35,9 @@ except ImportError:
 # =========================================================================
 # ⚙️ SOZLAMALAR
 # =========================================================================
-_DEFAULT_ENC = "OTIzNzM4ODY0ODpBQUVzYzZ5N2VRWE45eEJIQ3JkZmpFWkhBTEV5a1dkSzh0VQ=="
-DEFAULT_TOKEN = base64.b64decode(_DEFAULT_ENC).decode("utf-8")
-
-raw_env_token = (os.getenv("BOT_TOKEN") or os.getenv("TOKEN") or "").strip().strip('"').strip("'")
-try:
-    validate_token(raw_env_token)
-    TOKEN = raw_env_token
-except Exception:
-    TOKEN = DEFAULT_TOKEN.strip()
+TOKEN = os.getenv("BOT_TOKEN")
+if not TOKEN:
+    raise ValueError("BOT_TOKEN o'rnatilmagan!")
 
 ADMIN_ID = 1302845749
 DB_PATH = "loto_game.db"
