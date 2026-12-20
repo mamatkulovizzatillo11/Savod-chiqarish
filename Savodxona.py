@@ -222,9 +222,9 @@ async def init_db():
 # =========================================================================
 async def get_fresh_question(user_ids: list, subject: str = "aralash", difficulty: str = "easy"):
    # EASY va HARD aralash (50/50)
-if difficulty in ("easy", "hard"):
+   if difficulty in ("easy", "hard"):
     difficulty = random.choice(["easy", "hard"])
-async with aiosqlite.connect(DB_PATH) as db:
+   async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         placeholders = ",".join("?" * len(user_ids))
 
