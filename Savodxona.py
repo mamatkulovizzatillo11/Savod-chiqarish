@@ -27,6 +27,77 @@ try:
 except ImportError:
     savollar = None
 
+# Barcha fanlar savollar bazasi — uch tilda (bitta fayl)
+try:
+    import savollar_hammasi as SH
+except ImportError:
+    SH = None
+
+# Fan kodi -> blok nomi va bazadagi daraja nomi
+FAN_MAP = {
+    "matematika": ("matematika", "MATEMATIKA"),
+    "fizika": ("fizika", "FIZIKA"),
+    "mantiq": ("mantiq", "MANTIQ"),
+    "tarix": ("tarix", "TARIX"),
+    "ona_tili": ("ona_tili", "ONA_TILI"),
+    "adabiyot": ("adabiyot", "ADABIYOT"),
+    "ingliz_tili": ("ingliz_tili", "INGLIZ_TILI"),
+    "biologiya": ("biologiya", "BIOLOGIYA"),
+    "huquq": ("huquq", "HUQUQ"),
+    "anatomiya": ("anatomiya", "ANATOMIYA"),
+    "davolash": ("davolash", "DAVOLASH"),
+}
+
+# Boshqa fanlar bazasidagi fan kalitlari
+BOSHQA_FANLAR = {
+    "ona_tili", "adabiyot", "ingliz_tili", "biologiya", "huquq",
+    "anatomiya", "davolash",
+}
+
+# Bot darajasi -> blok darajasi
+DARAJA_MAP = {"easy": "OSON", "hard": "QIYIN", "expert": "EXPERT"}
+
+
+def _lang_of(user_id: int) -> str:
+    lang = lang_of(user_id)
+    return lang if lang in ("uz", "ru", "en") else "uz"
+
+
+def uch_tilli_savol(subject: str, daraja: str, user_id: int):
+    """Bazadan savol oladi. Topilmasa None qaytaradi.
+
+    Natija: dict(question, opt1..opt4, correct_opt, subject, difficulty)
+    """
+    if SH is None or subject not in FAN_MAP:
+        return None
+    lang = _lang_of(user_id)
+    dar = DARAJA_MAP.get(daraja, "OSON").lower()
+
+    jadval = getattr(SH, "SAVOLLAR", {})
+    savollar = jadval.get(subject, {}).get(dar, {}).get(lang)
+    if not savollar:
+        return None
+    return _savol_dict(random.choice(savollar), subject, daraja)
+
+
+def _savol_dict(q, subject: str, difficulty: str):
+    """(savol, togri, x1, x2, x3) -> bot kutgan lug'at."""
+    savol, togri, x1, x2, x3 = q[0], q[1], q[2], q[3], q[4]
+    variantlar = [(togri, 1), (x1, 0), (x2, 0), (x3, 0)]
+    random.shuffle(variantlar)
+    d = {
+        "id": abs(hash(savol)) % 100000000,
+        "question": savol,
+        "subject": subject,
+        "difficulty": difficulty,
+        "correct_opt": 1,
+    }
+    for i, (matn, _) in enumerate(variantlar, 1):
+        d["opt%d" % i] = matn
+        if matn == togri:
+            d["correct_opt"] = i
+    return d
+
 # =========================================================================
 # ⚙️ SOZLAMALAR
 # =========================================================================
@@ -235,6 +306,12 @@ async def init_db():
 # 📚 SAVOL OLISH (EASY + HARD 50/50)
 # =========================================================================
 async def get_fresh_question(user_ids: list, subject: str = "aralash", difficulty: str = "easy"):
+    # Avval uch tilli bazadan urinib ko'ramiz (fan tanlangan bo'lsa)
+    if subject != "aralash" and subject in FAN_MAP and user_ids:
+        q3 = uch_tilli_savol(subject, difficulty, user_ids[0])
+        if q3:
+            return q3
+
     if difficulty in ("easy", "hard"):
         difficulty = random.choice(["easy", "hard"])
     async with aiosqlite.connect(DB_PATH) as db:
@@ -1056,9 +1133,10 @@ async def cmd_admin(message: Message, state: FSMContext):
     if message.from_user.id != ADMIN_ID:
         return
     await state.clear()
+    uid = message.from_user.id
     await message.answer(
         "👑 <b>Xush kelibsiz, Bosh Admin!</b>",
-        reply_markup=bosh_admin_kb(user_id),
+        reply_markup=bosh_admin_kb(uid),
         parse_mode="HTML"
     )
 
@@ -1067,9 +1145,10 @@ async def back_bosh_admin_cb(callback: CallbackQuery, state: FSMContext):
     if callback.from_user.id != ADMIN_ID:
         return
     await state.clear()
+    uid = callback.from_user.id
     await callback.message.edit_text(
         "👑 <b>Xush kelibsiz, Bosh Admin!</b>",
-        reply_markup=bosh_admin_kb(user_id),
+        reply_markup=bosh_admin_kb(uid),
         parse_mode="HTML"
     )
     await callback.answer()
@@ -2307,7 +2386,7 @@ async def auto_daily_report(bot: Bot):
             await bot.send_message(
                 ADMIN_ID,
                 f"🕘 <b>KECHKI HISOBOT (21:00)</b>\n\n{report_text}",
-                reply_markup=bosh_admin_kb(user_id),
+                reply_markup=bosh_admin_kb(ADMIN_ID),
                 parse_mode="HTML"
             )
         except Exception as e:
