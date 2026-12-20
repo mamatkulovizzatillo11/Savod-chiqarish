@@ -2126,14 +2126,30 @@ async def language_menu(callback: CallbackQuery):
 
 @router.callback_query(F.data.startswith("set_lang:"))
 async def set_lang(callback: CallbackQuery):
-    lang = callback.data.split(":")[1]
+    lang = callback.data.split(":", 1)[1]
     user_id = callback.from_user.id
+
+    if lang not in TEXTS:
+        return await callback.answer("Noma'lum til.", show_alert=True)
+
     async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute("UPDATE users SET language = ? WHERE user_id = ?", (lang, user_id))
+        await db.execute(
+            "INSERT INTO users (user_id, language) VALUES (?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET language = ?",
+            (user_id, lang, lang)
+        )
         await db.commit()
+
+    # Keshni DARHOL yangilaymiz — shundan keyin klaviatura yangi tilda
+    set_lang_cache(user_id, lang)
+
     staff = await is_cashier_or_admin(user_id)
-    await callback.message.answer(await tr(user_id, "main"), reply_markup=main_menu(staff, user_id), parse_mode="HTML")
-    await callback.answer(await tr(user_id, "lang_saved"), show_alert=True)
+    await callback.message.answer(
+        T("main_menu", user_id),
+        reply_markup=main_menu(staff, user_id),
+        parse_mode="HTML"
+    )
+    await callback.answer(T("lang_saved", user_id), show_alert=True)
 
 # =========================================================================
 # 👨‍👩‍👧 OILA REJIMI
@@ -2321,7 +2337,7 @@ async def handle_text_inputs(message: Message, state: FSMContext, bot: Bot):
         staff = await is_cashier_or_admin(user_id)
         await message.answer(
             "✅ <b>Karta raqamingiz adminga yuborildi!</b>\nAdmin tez orada to'lovni amalga oshiradi.",
-            reply_markup=main_menu(staff),
+            reply_markup=main_menu(staff, user_id),
             parse_mode="HTML"
         )
 
