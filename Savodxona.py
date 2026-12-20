@@ -349,17 +349,17 @@ async def redeem_voucher_by_code(code: str, cashier_id: int) -> str:
         )
         row = await cursor.fetchone()
         if not row:
-            return f"❌ <b>Vaucher topilmadi!</b>\nKod: <code>{html.escape(code)}</code>"
+            return T("voucher_notfound", cashier_id).format(code=html.escape(code))
 
         v_user_id, v_amount, is_used, created_at, used_at, expires_at = row
         if is_used == 1:
-            return f"⚠️ <b>Bu vaucher ishlatilgan!</b>\n🎫 Kod: <code>{code}</code>\n📉 Summa: <b>{v_amount:,} so'm</b>"
+            return T("voucher_used", cashier_id).format(code=code, amount=v_amount)
 
         if expires_at:
             try:
                 exp_dt = datetime.strptime(expires_at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UZ_TZ)
                 if now > exp_dt:
-                    return f"⚠️ <b>Vaucher muddati tugagan!</b>\n🎫 Kod: <code>{code}</code>"
+                    return T("voucher_expired", cashier_id).format(code=code)
             except Exception:
                 pass
 
@@ -370,7 +370,7 @@ async def redeem_voucher_by_code(code: str, cashier_id: int) -> str:
         await db.commit()
 
     return (
-        f"✅ <b>VAUCHER TASDIQLANDI!</b>\n"
+        T("voucher_ok", cashier_id) + "\n"
         f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
         f"🎫 Kod: <code>{code}</code>\n"
         f"🎁 Summa: <b>{v_amount:,} so'm</b>\n"
@@ -463,16 +463,425 @@ def spawn(coro):
 router = Router()
 
 TEXTS = {
-    "uz": {"welcome": "👋 Salom, <b>{name}</b>!\n\n📚 <b>Joker — Intellektual o'yinlar</b>\n\n👇 O'yin turini tanlang:", "main": "🏠 <b>Asosiy menyu:</b>", "lang_saved": "✅ Til o'zgartirildi.", "comment_saved": "✅ Izohingiz saqlandi!", "share": "📤 Natijani ulashish"},
-    "ru": {"welcome": "👋 Здравствуйте, <b>{name}</b>!\n\n📚 <b>Joker — интеллектуальные игры</b>\n\n👇 Выберите игру:", "main": "🏠 <b>Главное меню:</b>", "lang_saved": "✅ Язык изменён.", "comment_saved": "✅ Комментарий сохранён!", "share": "📤 Поделиться результатом"},
-    "en": {"welcome": "👋 Hello, <b>{name}</b>!\n\n📚 <b>Joker — Intellectual games</b>\n\n👇 Choose a game:", "main": "🏠 <b>Main menu:</b>", "lang_saved": "✅ Language changed.", "comment_saved": "✅ Comment saved!", "share": "📤 Share result"},
+ "uz": {
+  "welcome": "👋 Salom, <b>{name}</b>!\n\n📚 <b>Joker — Intellektual o'yinlar</b>\n\n👇 O'yin turini tanlang:",
+  "main_menu": "🏠 <b>Asosiy menyu:</b>",
+  "back": "🔙 Orqaga",
+  "menu_youth": "👦 Yoshlar uchun (Bepul • 3 savol)",
+  "menu_logic": "🧠 Mantiqiy bellashuv (Joker pul)",
+  "menu_kazus": "⚖️ Kazus bellashuvi (50k → 100k)",
+  "menu_duel": "🤝 Do'st bilan duel",
+  "menu_daily_star": "🌟 Kun yulduzi",
+  "menu_weekly_star": "🏆 Hafta yulduzi",
+  "menu_family": "👨‍👩‍👧 Oila rejimi",
+  "menu_bonus": "🎁 Kunlik bonus",
+  "menu_lang": "🌐 Tilni tanlash",
+  "menu_cashier": "🔍 Vaucher tekshirish (Kassir)",
+  "lang_title": "🌐 <b>Tilni tanlang:</b>",
+  "lang_saved": "✅ Til o'zgartirildi.",
+  "choose_subject": "👇 <b>Fan tanlang:</b>",
+  "share_btn": "📤 Natijani ulashish",
+  "comment_btn": "💬 Izoh qoldirish",
+  "comment_saved": "✅ Izohingiz saqlandi!",
+  "comment_prompt": "💬 <b>Izohingizni yozing:</b>",
+  "result_actions": "💬 Natija bo'yicha izoh qoldiring yoki ulashing:",
+  "share_title": "📤 <b>Natijani ulashish:</b>",
+  "share_text": "🎮 <b>Joker o'yinida natijam: {score}/{total}!</b>\n\nSen ham sinab ko'r — /start",
+  "share_tg": "📤 Telegram'da ulashish",
+  "youth_rules": "👦 <b>Yoshlar uchun bepul o'yin!</b>\n\n📋 <b>Qoidalar:</b>\n• 4 ta kartadan <b>3 tasini</b> tanlaysiz\n• 3/3 to'g'ri → <b>5 000 so'm vaucher</b>\n• 2/3 yoki kam → <b>vaucher yo'q</b>\n• Kunlik limit: <b>10 savol</b>\n\n👇 <b>Fan tanlang:</b>",
+  "pick_card": "🃏 4 ta kartadan 1-kartani tanlang (0/3):",
+  "subject_pick": "🎯 <b>Fan: {subj_name}</b>\n🃏 4 ta kartadan 1-kartani tanlang (0/3):",
+  "card_opened": "🃏 <b>{card_num}-karta ochildi! ({step}/3-savol)</b>\n\n❓ {question}\n\n⏳ <b>20 soniya</b> vaqtingiz bor:",
+  "card_taken": "⚠️ Bu karta ochilgan! Boshqa tanlang.",
+  "no_questions": "⚠️ Savollar topilmadi. Keyinroq urinib ko'ring.",
+  "correct_reward": "✅ <b>To'g'ri javob! +{reward} Joker pul</b>",
+  "wrong_penalty": "❌ <b>Xato javob! -{penalty} Joker pul</b>",
+  "correct_short": "✅ <b>Barakalla, to'g'ri javob!</b>",
+  "wrong_short": "❌ <b>Afsuski, xato javob!</b>",
+  "time_up": "⏳ <b>Vaqt tugadi!</b>",
+  "progress": "📊 Natija: <b>{step}/3 savol</b> (To'g'ri: <b>{score} ta</b>)\n\n👇 <b>Navbatdagi ({next_step}-chi) kartani tanlang:</b>",
+  "youth_finish": "🏁 <b>Mantiqiy bellashuv yakunlandi!</b>\n📊 Natija: <b>{score}/3 to'g'ri</b>",
+  "win_voucher": "🎉 <b>TABRIKLAYMIZ! 3/3 TO'G'RI!</b> 🎉\n\n🎁 Yutug'ingiz: <b>{amount:,} so'm chegirma vaucheri!</b>\n🎫 Vaucher kodi: <code>{code}</code>\n\n📍 Do'konda kassirga ko'rsating!",
+  "no_voucher": "📉 <b>Natija: 3 tadan {score} ta to'g'ri.</b>\n\n<i>«Vaucher olish uchun 3/3 to'g'ri javob kerak!»</i> 🎃",
+  "daily_left": "📅 Bugun qolgan savollar: <b>{remaining}/{limit}</b>\n\n• Har to'g'ri javob: <b>+100 Joker pul</b>\n• Har xato javob: <b>-100 Joker pul</b>\n\n   🎫 {voucher_amount:,} so'm onlayn vaucher\n   📱 {mobile_amount:,} so'm mobil balans\n\n👇 <b>Fan tanlang:</b>",
+  "daily_limit": "⏳ Bugun {limit} ta savol o'ynadingiz! Ertaga qaytib keling.",
+  "kazus_intro": "⚖️ <b>KAZUS BELLASHUVI</b>\n\n🎯 <b>Maqsad:</b> 5 ta hayotiy kazus savolga javob berish\n💰 <b>Kirish badali:</b> {fee:,} so'm\n🏆 <b>Yutuq:</b> {prize:,} so'm\n👥 <b>Minimal o'yinchi:</b> {min_players} kishi\n📋 <b>Savollar:</b> {count} ta kazus\n🎯 <b>G'olib sharti:</b> {min_correct}+ to'g'ri javob\n\n👇 <b>Qatnashmoqchimisiz?</b>",
+  "kazus_join": "✅ Ha, qatnashaman ({fee:,} so'm)",
+  "kazus_payment": "💳 <b>TO'LOV MA'LUMOTLARI</b>\n\n💰 To'lov summasi: <b>{fee:,} so'm</b>\n💳 Karta: <code>{card}</code>\n👤 Egasi: {owner}\n\n📸 <b>To'lov qilgach, chekni skrinshot qilib yuboring:</b>",
+  "kazus_admin_new": "💰 <b>KAZUS BELLASHUVI — YANGI TO'LOV!</b>\n\n👤 {name}\n🆔 <code>{user_id}</code>\n💰 Summa: <b>{fee:,} so'm</b>\n\nTo'lovni tasdiqlaysizmi?",
+  "kazus_sent": "⏳ <b>Chekingiz adminga yuborildi!</b>",
+  "kazus_confirmed": "✅ <b>To'lovingiz tasdiqlandi!</b>\n⏳ Yana {need} kishi qo'shilishini kuting...",
+  "kazus_rejected": "❌ <b>Chekingiz rad etildi.</b>\nQaytadan urinib ko'ring.",
+  "kazus_starting": "⚖️ <b>KAZUS BELLASHUVI BOSHLANMOQDA!</b>\n\n📋 Savollar: <b>{count} ta kazus</b>\n🏆 Yutuq: <b>{prize:,} so'm</b>\n\n⏳ <b>O'yin 5 soniyadan so'ng boshlanadi...</b>",
+  "kazus_all_done": "🏁 <b>Barcha savollarga javob berdingiz!</b>\n\n📊 To'g'ri: <b>{score}/{count}</b>",
+  "kazus_win": "🎉 <b>TABRIKLAYMIZ! SIZ G'OLIB BO'LDINGIZ!</b> 🎉\n\n📊 To'g'ri: <b>{score}/{count}</b>\n🏆 Yutuq: <b>{prize:,} so'm!</b>\n\nKarta raqamingizni yuboring:",
+  "kazus_finish": "🏁 <b>KAZUS BELLASHUVI YAKUNLANDI</b>\n\n🏆 G'olib: <b>{winner}</b>\n📊 Sizning natijangiz: <b>{score}/{count}</b>\n\n🔄 Keyingi o'yinda qatnashing!",
+  "kazus_none": "🏁 <b>KAZUS BELLASHUVI YAKUNLANDI</b>\n\nAfsuski, hech kim <b>{min_correct}+ to'g'ri javob</b> bera olmadi.\n💰 <b>Kirish badalingiz qaytariladi.</b>\n\nKarta raqamingizni yuboring:",
+  "kazus_no_q": "⚠️ Bazada yetarli kazus savollari yo'q.",
+  "duel_intro": "🤝 <b>DO'ST BILAN DUEL</b>\n\nFan tanlang va taklif havolasini do'stingizga yuboring.",
+  "duel_created": "✅ <b>Duel yaratildi!</b>\n\n📚 {subject}\n🔗 {link}\n\nRaqib qo'shilishi kutilmoqda.",
+  "duel_send": "📤 Do'stga yuborish",
+  "duel_notfound": "❌ Duel topilmadi!",
+  "duel_own": "⚠️ O'z duelingizga qo'shila olmaysiz.",
+  "duel_taken": "⚠️ Duelga boshqa raqib qo'shildi.",
+  "duel_busy": "⚠️ Bu duel band yoki tugagan.",
+  "duel_joined": "✅ Duelga qo'shildingiz. O'yin boshlandi!",
+  "duel_rival_in": "🎉 Raqib qo'shildi. O'yin boshlandi!",
+  "duel_q": "🤝 <b>Duel {step}/{total}</b>\n\n❓ {question}",
+  "duel_answered": "Bu savolga javob berilgan.",
+  "duel_over": "Duel tugagan.",
+  "duel_correct": "✅ To'g'ri!",
+  "duel_wrong": "❌ Xato!",
+  "duel_finish": "🏁 <b>Duel yakunlandi</b>\n\nSiz: <b>{own}</b>\nRaqib: <b>{other}</b>\n\n{outcome}",
+  "duel_win": "🏆 Siz g'olibsiz!",
+  "duel_lose": "😔 Raqib g'olib bo'ldi.",
+  "duel_draw": "🤝 Durrang!",
+  "duel_play_btn": "📤 Duelga taklif qilish",
+  "daily_star": "🌟 <b>KUN YULDUZI</b>\n\n👤 <b>{name}</b>\n⭐ Ball: <b>{score}</b>",
+  "daily_star_empty": "🌟 <b>KUN YULDUZI</b>\n\nHozircha bo'sh. Siz birinchi bo'ling!",
+  "weekly_star": "🏆 <b>HAFTA YULDUZI</b>\n\n👤 <b>{name}</b>\n⭐ Ball: <b>{score}</b>",
+  "weekly_star_empty": "🏆 <b>HAFTA YULDUZI</b>\n\nHozircha bo'sh. Siz birinchi bo'ling!",
+  "bonus_got": "🎁 <b>Kunlik bonus!</b>\n\nSizga <b>+{bonus} Joker pul</b> qo'shildi!\n\n🔥 Streak: <b>{streak}</b> kun",
+  "bonus_done": "🎁 <b>Kunlik bonus</b>\n\nSiz bugun allaqachon bonus oldingiz! Ertaga qaytib keling.",
+  "family_title": "👨‍👩‍👧 <b>OILA REJIMI</b>\n\n🔑 Oila kodi: <code>{code}</code>\n👥 A'zolar: <b>{count} ta</b>\n\n👇 Boshqa oila a'zolariga kodni yuboring:",
+  "family_new": "👨‍👩‍👧 <b>OILA REJIMI</b>\n\nOila kodi yarating va oila a'zolarini taklif qiling!\n👇 <b>Kod yaratish yoki mavjud kodga qo'shilish:</b>",
+  "family_create": "🆕 Yangi oila yaratish",
+  "family_join": "🔗 Kod orqali qo'shilish",
+  "family_created": "✅ <b>Oila yaratildi!</b>\n\n🔑 Kod: <code>{code}</code>\n\nBu kodni oila a'zolariga yuboring.",
+  "family_ask": "🔑 Oila kodini kiriting (masalan: <code>FAM-12345</code>):",
+  "family_bad": "❌ Kod formati noto'g'ri. Masalan: <code>FAM-12345</code>",
+  "family_notfound": "❌ Bunday oila kodi topilmadi.",
+  "family_joined": "✅ Oilaga qo'shildingiz: <code>{code}</code>",
+  "voucher_notfound": "❌ <b>Vaucher topilmadi!</b>\nKod: <code>{code}</code>",
+  "voucher_used": "⚠️ <b>Bu vaucher ishlatilgan!</b>\n🎫 Kod: <code>{code}</code>\n📉 Summa: <b>{amount:,} so'm</b>",
+  "voucher_expired": "⚠️ <b>Vaucher muddati tugagan!</b>\n🎫 Kod: <code>{code}</code>",
+  "voucher_ok": "✅ <b>VAUCHER TASDIQLANDI!</b>\n\n🎁 Summa: <b>{amount:,} so'm</b>\n📉 Chegirma: <b>{discount:,} so'm</b>\n🛒 Xarid: <b>{purchase:,} so'm</b>",
+  "cashier_linked": "🎉 <b>Siz KASSIR sifatida ulandingiz!</b>",
+  "cashier_stale": "⚠️ <b>Bu kassir havolasi eskirgan!</b>",
+  "cashier_only": "⚠️ Faqat kassir yoki admin faollashtira oladi!",
+  "cashier_not": "Siz kassir emassiz!",
+  "admin_not": "Siz admin emassiz!",
+  "admin_welcome": "👑 <b>Xush kelibsiz, Bosh Admin!</b>",
+  "admin_stats": "📊 Do'kon Chegirmalar Statistikasi",
+  "admin_excel": "📑 Excel hisobot yuklab olish",
+  "admin_cashier_link": "🔗 Yangi kassir taklif havolasi",
+  "admin_cashiers": "👥 Ulangan kassirlar ro'yxati",
+  "admin_game": "➕ Savollar va O'yin boshqaruvi",
+  "admin_play": "🎮 Oddiy foydalanuvchi sifatida o'ynash",
+  "admin_add_one": "➕ Bitta savol qo'shish",
+  "admin_add_bulk": "📥 Ko'p savol qo'shish (Ro'yxat)",
+  "admin_reset_seen": "🔄 Savollar tarixini tozalash",
+  "admin_clear_queue": "🧹 Navbatni tozalash (Reset)",
+  "admin_back": "🔙 Bosh Admin paneliga qaytish",
+  "admin_game_title": "⚙️ <b>Savollar va O'yin boshqaruvi:</b>\n\n❓ Jami savollar: <b>{q_count} ta</b>\n⚖️ Kazus savollar: <b>{kq_count} ta</b>\n\n👇 Kerakli amalni tanlang:",
+  "admin_added": "✅ Savol qo'shildi!",
+  "admin_added_n": "✅ {added} ta savol qo'shildi!",
+  "admin_fmt_err": "❌ Format xato!\n<code>Savol | To'g'ri | Xato1 | Xato2 | Xato3</code>",
+  "admin_add_prompt": "✍️ Format:\n<code>Savol | To'g'ri | Xato1 | Xato2 | Xato3</code>",
+  "admin_bulk_prompt": "📥 Har bir qatorda bittadan:\n<code>Savol | To'g'ri | Xato1 | Xato2 | Xato3</code>",
+  "admin_seen_cleared": "✅ Savollar tarixi tozalandi!",
+  "admin_check_v": "🔍 <b>Vaucherni tekshirish:</b>\n\nVaucher kodini yuboring (masalan: <code>JKR-12345</code>):",
+  "admin_cashier_list": "👥 <b>Kassirlar ro'yxati:</b>\n\nHozircha kassirlar yo'q.",
+  "admin_cashier_list2": "👥 <b>Kassirlar ro'yxati:</b>\n",
+  "admin_cashier_row": "Kassir {cid}",
+  "admin_cashier_del": "❌ O'chirish: {name}",
+  "admin_cashier_deleted": "✅ Kassir ({cid}) o'chirildi!",
+  "admin_new_cashier": "✅ <b>Yangi kassir ulandi!</b>\n👤 {name}\n🆔 <code>{user_id}</code>",
+  "admin_cashier_link_t": "🔗 <b>Yangi kassir uchun taklif havolasi:</b>\n\n{link}\n\n👆 <i>Bu havolani kassirga yuboring!</i>",
+  "admin_report": "🎫 <b>Bugungi QR-Vaucherlar:</b>\n\n• Kassir skanerlagan: <b>{used} ta</b>\n• Bugungi jami summa: <b>{total:,} so'm</b>\n\n📈 <b>Umumiy ko'rsatkich:</b>\n• Jami berilgan vaucherlar: <b>{all_v} ta</b> (Ishlatilgan: <b>{all_used} ta</b>)\n\n⚖️ <b>Kazus bellashuvi (Bugun):</b>\n• O'yinlar: <b>{kazus} ta</b>",
+  "winner_card": "💳 <b>G'OLIB KARTA RAQAMINI YUBORDI!</b>\n\n👤 {name}\n🆔 <code>{user_id}</code>\n🎮 O'yin: <b>{mode}</b>\n💰 Yutuq: <b>{prize:,} so'm</b>\n\n📎 Pulni o'tkazib, chekni yuklang:",
+  "card_sent": "✅ <b>Karta raqamingiz adminga yuborildi!</b>\nAdmin tez orada to'lovni amalga oshiradi.",
+  "reminder": "🌟 <b>Bilimingizni sinab ko'ring!</b>\n\nBugun yangi savollar sizni kutmoqda.\n\n👇 /start bosing va o'ynang!"
+ },
+ "ru": {
+  "welcome": "👋 Здравствуйте, <b>{name}</b>!\n\n📚 <b>Joker — интеллектуальные игры</b>\n\n👇 Выберите игру:",
+  "main_menu": "🏠 <b>Главное меню:</b>",
+  "back": "🔙 Назад",
+  "menu_youth": "👦 Для молодёжи (Бесплатно • 3 вопроса)",
+  "menu_logic": "🧠 Логическая игра (Joker баллы)",
+  "menu_kazus": "⚖️ Кейс-баттл (50k → 100k)",
+  "menu_duel": "🤝 Дуэль с другом",
+  "menu_daily_star": "🌟 Звезда дня",
+  "menu_weekly_star": "🏆 Звезда недели",
+  "menu_family": "👨‍👩‍👧 Семейный режим",
+  "menu_bonus": "🎁 Ежедневный бонус",
+  "menu_lang": "🌐 Выбор языка",
+  "menu_cashier": "🔍 Проверка ваучера (Кассир)",
+  "lang_title": "🌐 <b>Выберите язык:</b>",
+  "lang_saved": "✅ Язык изменён.",
+  "choose_subject": "👇 <b>Выберите предмет:</b>",
+  "share_btn": "📤 Поделиться результатом",
+  "comment_btn": "💬 Оставить комментарий",
+  "comment_saved": "✅ Комментарий сохранён!",
+  "comment_prompt": "💬 <b>Напишите комментарий:</b>",
+  "result_actions": "💬 Оставьте комментарий к результату или поделитесь:",
+  "share_title": "📤 <b>Поделиться результатом:</b>",
+  "share_text": "🎮 <b>Мой результат в Joker: {score}/{total}!</b>\n\nПопробуй и ты — /start",
+  "share_tg": "📤 Поделиться в Telegram",
+  "youth_rules": "👦 <b>Бесплатная игра для молодёжи!</b>\n\n📋 <b>Правила:</b>\n• Вы выбираете <b>3 из 4</b> карт\n• 3/3 верно → <b>ваучер на 5 000 сум</b>\n• 2/3 или меньше → <b>без ваучера</b>\n• Дневной лимит: <b>10 вопросов</b>\n\n👇 <b>Выберите предмет:</b>",
+  "pick_card": "🃏 Выберите 1-ю карту из 4 (0/3):",
+  "subject_pick": "🎯 <b>Предмет: {subj_name}</b>\n🃏 Выберите 1-ю карту из 4 (0/3):",
+  "card_opened": "🃏 <b>Карта {card_num} открыта! (вопрос {step}/3)</b>\n\n❓ {question}\n\n⏳ У вас <b>20 секунд</b>:",
+  "card_taken": "⚠️ Эта карта уже открыта! Выберите другую.",
+  "no_questions": "⚠️ Вопросы не найдены. Попробуйте позже.",
+  "correct_reward": "✅ <b>Верный ответ! +{reward} Joker баллов</b>",
+  "wrong_penalty": "❌ <b>Неверный ответ! -{penalty} Joker баллов</b>",
+  "correct_short": "✅ <b>Молодец, верный ответ!</b>",
+  "wrong_short": "❌ <b>Увы, неверный ответ!</b>",
+  "time_up": "⏳ <b>Время вышло!</b>",
+  "progress": "📊 Результат: <b>{step}/3 вопросов</b> (верно: <b>{score}</b>)\n\n👇 <b>Выберите следующую карту ({next_step}):</b>",
+  "youth_finish": "🏁 <b>Логическая игра завершена!</b>\n📊 Результат: <b>{score}/3 верно</b>",
+  "win_voucher": "🎉 <b>ПОЗДРАВЛЯЕМ! 3/3 ВЕРНО!</b> 🎉\n\n🎁 Ваш приз: <b>ваучер на скидку {amount:,} сум!</b>\n🎫 Код ваучера: <code>{code}</code>\n\n📍 Покажите кассиру в магазине!",
+  "no_voucher": "📉 <b>Результат: {score} из 3 верно.</b>\n\n<i>«Чтобы получить ваучер, нужно 3/3 верных ответа!»</i> 🎃",
+  "daily_left": "📅 Вопросов на сегодня осталось: <b>{remaining}/{limit}</b>\n\n• Каждый верный ответ: <b>+100 Joker баллов</b>\n• Каждый неверный ответ: <b>-100 Joker баллов</b>\n\n   🎫 онлайн-ваучер на {voucher_amount:,} сум\n   📱 мобильный баланс {mobile_amount:,} сум\n\n👇 <b>Выберите предмет:</b>",
+  "daily_limit": "⏳ Сегодня вы сыграли {limit} вопросов! Возвращайтесь завтра.",
+  "kazus_intro": "⚖️ <b>КЕЙС-БАТТЛ</b>\n\n🎯 <b>Цель:</b> ответить на {count} жизненных кейс-вопросов\n💰 <b>Взнос:</b> {fee:,} сум\n🏆 <b>Приз:</b> {prize:,} сум\n👥 <b>Минимум игроков:</b> {min_players}\n📋 <b>Вопросы:</b> {count} кейсов\n🎯 <b>Условие победы:</b> {min_correct}+ верных ответов\n\n👇 <b>Хотите участвовать?</b>",
+  "kazus_join": "✅ Да, участвую ({fee:,} сум)",
+  "kazus_payment": "💳 <b>ПЛАТЁЖНЫЕ ДАННЫЕ</b>\n\n💰 Сумма платежа: <b>{fee:,} сум</b>\n💳 Карта: <code>{card}</code>\n👤 Владелец: {owner}\n\n📸 <b>После оплаты отправьте скриншот чека:</b>",
+  "kazus_admin_new": "💰 <b>КЕЙС-БАТТЛ — НОВЫЙ ПЛАТЁЖ!</b>\n\n👤 {name}\n🆔 <code>{user_id}</code>\n💰 Сумма: <b>{fee:,} сум</b>\n\nПодтверждаете платёж?",
+  "kazus_sent": "⏳ <b>Ваш чек отправлен админу!</b>",
+  "kazus_confirmed": "✅ <b>Ваш платёж подтверждён!</b>\n⏳ Ожидайте ещё {need} игроков...",
+  "kazus_rejected": "❌ <b>Ваш чек отклонён.</b>\nПопробуйте снова.",
+  "kazus_starting": "⚖️ <b>КЕЙС-БАТТЛ НАЧИНАЕТСЯ!</b>\n\n📋 Вопросы: <b>{count} кейсов</b>\n🏆 Приз: <b>{prize:,} сум</b>\n\n⏳ <b>Игра начнётся через 5 секунд...</b>",
+  "kazus_all_done": "🏁 <b>Вы ответили на все вопросы!</b>\n\n📊 Верно: <b>{score}/{count}</b>",
+  "kazus_win": "🎉 <b>ПОЗДРАВЛЯЕМ! ВЫ ПОБЕДИЛИ!</b> 🎉\n\n📊 Верно: <b>{score}/{count}</b>\n🏆 Приз: <b>{prize:,} сум!</b>\n\nОтправьте номер вашей карты:",
+  "kazus_finish": "🏁 <b>КЕЙС-БАТТЛ ЗАВЕРШЁН</b>\n\n🏆 Победитель: <b>{winner}</b>\n📊 Ваш результат: <b>{score}/{count}</b>\n\n🔄 Участвуйте в следующей игре!",
+  "kazus_none": "🏁 <b>КЕЙС-БАТТЛ ЗАВЕРШЁН</b>\n\nК сожалению, никто не дал <b>{min_correct}+ верных ответов</b>.\n💰 <b>Ваш взнос возвращается.</b>\n\nОтправьте номер вашей карты:",
+  "kazus_no_q": "⚠️ В базе недостаточно кейс-вопросов.",
+  "duel_intro": "🤝 <b>ДУЭЛЬ С ДРУГОМ</b>\n\nВыберите предмет и отправьте другу ссылку-приглашение.",
+  "duel_created": "✅ <b>Дуэль создана!</b>\n\n📚 {subject}\n🔗 {link}\n\nОжидаем соперника.",
+  "duel_send": "📤 Отправить другу",
+  "duel_notfound": "❌ Дуэль не найдена!",
+  "duel_own": "⚠️ Нельзя присоединиться к своей дуэли.",
+  "duel_taken": "⚠️ К дуэли присоединился другой соперник.",
+  "duel_busy": "⚠️ Эта дуэль занята или завершена.",
+  "duel_joined": "✅ Вы присоединились к дуэли. Игра началась!",
+  "duel_rival_in": "🎉 Соперник присоединился. Игра началась!",
+  "duel_q": "🤝 <b>Дуэль {step}/{total}</b>\n\n❓ {question}",
+  "duel_answered": "На этот вопрос уже дан ответ.",
+  "duel_over": "Дуэль завершена.",
+  "duel_correct": "✅ Верно!",
+  "duel_wrong": "❌ Неверно!",
+  "duel_finish": "🏁 <b>Дуэль завершена</b>\n\nВы: <b>{own}</b>\nСоперник: <b>{other}</b>\n\n{outcome}",
+  "duel_win": "🏆 Вы победили!",
+  "duel_lose": "😔 Победил соперник.",
+  "duel_draw": "🤝 Ничья!",
+  "duel_play_btn": "📤 Пригласить в дуэль",
+  "daily_star": "🌟 <b>ЗВЕЗДА ДНЯ</b>\n\n👤 <b>{name}</b>\n⭐ Баллы: <b>{score}</b>",
+  "daily_star_empty": "🌟 <b>ЗВЕЗДА ДНЯ</b>\n\nПока пусто. Будьте первым!",
+  "weekly_star": "🏆 <b>ЗВЕЗДА НЕДЕЛИ</b>\n\n👤 <b>{name}</b>\n⭐ Баллы: <b>{score}</b>",
+  "weekly_star_empty": "🏆 <b>ЗВЕЗДА НЕДЕЛИ</b>\n\nПока пусто. Будьте первым!",
+  "bonus_got": "🎁 <b>Ежедневный бонус!</b>\n\nВам начислено <b>+{bonus} Joker баллов</b>!\n\n🔥 Серия: <b>{streak}</b> дней",
+  "bonus_done": "🎁 <b>Ежедневный бонус</b>\n\nВы уже получили бонус сегодня! Возвращайтесь завтра.",
+  "family_title": "👨‍👩‍👧 <b>СЕМЕЙНЫЙ РЕЖИМ</b>\n\n🔑 Семейный код: <code>{code}</code>\n👥 Участников: <b>{count}</b>\n\n👇 Отправьте код остальным членам семьи:",
+  "family_new": "👨‍👩‍👧 <b>СЕМЕЙНЫЙ РЕЖИМ</b>\n\nСоздайте семейный код и пригласите членов семьи!\n👇 <b>Создать код или присоединиться к существующему:</b>",
+  "family_create": "🆕 Создать новую семью",
+  "family_join": "🔗 Присоединиться по коду",
+  "family_created": "✅ <b>Семья создана!</b>\n\n🔑 Код: <code>{code}</code>\n\nОтправьте этот код членам семьи.",
+  "family_ask": "🔑 Введите семейный код (например: <code>FAM-12345</code>):",
+  "family_bad": "❌ Неверный формат кода. Например: <code>FAM-12345</code>",
+  "family_notfound": "❌ Такой семейный код не найден.",
+  "family_joined": "✅ Вы присоединились к семье: <code>{code}</code>",
+  "voucher_notfound": "❌ <b>Ваучер не найден!</b>\nКод: <code>{code}</code>",
+  "voucher_used": "⚠️ <b>Этот ваучер уже использован!</b>\n🎫 Код: <code>{code}</code>\n📉 Сумма: <b>{amount:,} сум</b>",
+  "voucher_expired": "⚠️ <b>Срок действия ваучера истёк!</b>\n🎫 Код: <code>{code}</code>",
+  "voucher_ok": "✅ <b>ВАУЧЕР ПОДТВЕРЖДЁН!</b>\n\n🎁 Сумма: <b>{amount:,} сум</b>\n📉 Скидка: <b>{discount:,} сум</b>\n🛒 Покупка: <b>{purchase:,} сум</b>",
+  "cashier_linked": "🎉 <b>Вы подключены как КАССИР!</b>",
+  "cashier_stale": "⚠️ <b>Эта ссылка кассира устарела!</b>",
+  "cashier_only": "⚠️ Активировать может только кассир или админ!",
+  "cashier_not": "Вы не кассир!",
+  "admin_not": "Вы не админ!",
+  "admin_welcome": "👑 <b>Добро пожаловать, Главный админ!</b>",
+  "admin_stats": "📊 Статистика скидок магазина",
+  "admin_excel": "📑 Скачать отчёт Excel",
+  "admin_cashier_link": "🔗 Ссылка-приглашение для кассира",
+  "admin_cashiers": "👥 Список кассиров",
+  "admin_game": "➕ Управление вопросами и игрой",
+  "admin_play": "🎮 Играть как обычный пользователь",
+  "admin_add_one": "➕ Добавить один вопрос",
+  "admin_add_bulk": "📥 Добавить много вопросов (список)",
+  "admin_reset_seen": "🔄 Очистить историю вопросов",
+  "admin_clear_queue": "🧹 Очистить очередь (Reset)",
+  "admin_back": "🔙 Назад в админ-панель",
+  "admin_game_title": "⚙️ <b>Управление вопросами и игрой:</b>\n\n❓ Всего вопросов: <b>{q_count}</b>\n⚖️ Кейс-вопросов: <b>{kq_count}</b>\n\n👇 Выберите действие:",
+  "admin_added": "✅ Вопрос добавлен!",
+  "admin_added_n": "✅ Добавлено вопросов: {added}!",
+  "admin_fmt_err": "❌ Неверный формат!\n<code>Вопрос | Верный | Неверный1 | Неверный2 | Неверный3</code>",
+  "admin_add_prompt": "✍️ Формат:\n<code>Вопрос | Верный | Неверный1 | Неверный2 | Неверный3</code>",
+  "admin_bulk_prompt": "📥 По одному в каждой строке:\n<code>Вопрос | Верный | Неверный1 | Неверный2 | Неверный3</code>",
+  "admin_seen_cleared": "✅ История вопросов очищена!",
+  "admin_check_v": "🔍 <b>Проверка ваучера:</b>\n\nОтправьте код ваучера (например: <code>JKR-12345</code>):",
+  "admin_cashier_list": "👥 <b>Список кассиров:</b>\n\nПока кассиров нет.",
+  "admin_cashier_list2": "👥 <b>Список кассиров:</b>\n",
+  "admin_cashier_row": "Кассир {cid}",
+  "admin_cashier_del": "❌ Удалить: {name}",
+  "admin_cashier_deleted": "✅ Кассир ({cid}) удалён!",
+  "admin_new_cashier": "✅ <b>Новый кассир подключён!</b>\n👤 {name}\n🆔 <code>{user_id}</code>",
+  "admin_cashier_link_t": "🔗 <b>Ссылка-приглашение для нового кассира:</b>\n\n{link}\n\n👆 <i>Отправьте эту ссылку кассиру!</i>",
+  "admin_report": "🎫 <b>Сегодняшние QR-ваучеры:</b>\n\n• Отсканировано кассиром: <b>{used}</b>\n• Общая сумма за сегодня: <b>{total:,} сум</b>\n\n📈 <b>Общий показатель:</b>\n• Всего выдано ваучеров: <b>{all_v}</b> (использовано: <b>{all_used}</b>)\n\n⚖️ <b>Кейс-баттл (сегодня):</b>\n• Игр: <b>{kazus}</b>",
+  "winner_card": "💳 <b>ПОБЕДИТЕЛЬ ОТПРАВИЛ НОМЕР КАРТЫ!</b>\n\n👤 {name}\n🆔 <code>{user_id}</code>\n🎮 Игра: <b>{mode}</b>\n💰 Приз: <b>{prize:,} сум</b>\n\n📎 Переведите деньги и загрузите чек:",
+  "card_sent": "✅ <b>Номер вашей карты отправлен админу!</b>\nАдмин скоро выполнит платёж.",
+  "reminder": "🌟 <b>Проверьте свои знания!</b>\n\nСегодня вас ждут новые вопросы.\n\n👇 Нажмите /start и играйте!"
+ },
+ "en": {
+  "welcome": "👋 Hello, <b>{name}</b>!\n\n📚 <b>Joker — Intellectual games</b>\n\n👇 Choose a game:",
+  "main_menu": "🏠 <b>Main menu:</b>",
+  "back": "🔙 Back",
+  "menu_youth": "👦 For youth (Free • 3 questions)",
+  "menu_logic": "🧠 Logic battle (Joker points)",
+  "menu_kazus": "⚖️ Case battle (50k → 100k)",
+  "menu_duel": "🤝 Duel with a friend",
+  "menu_daily_star": "🌟 Star of the day",
+  "menu_weekly_star": "🏆 Star of the week",
+  "menu_family": "👨‍👩‍👧 Family mode",
+  "menu_bonus": "🎁 Daily bonus",
+  "menu_lang": "🌐 Choose language",
+  "menu_cashier": "🔍 Check voucher (Cashier)",
+  "lang_title": "🌐 <b>Choose a language:</b>",
+  "lang_saved": "✅ Language changed.",
+  "choose_subject": "👇 <b>Choose a subject:</b>",
+  "share_btn": "📤 Share result",
+  "comment_btn": "💬 Leave a comment",
+  "comment_saved": "✅ Comment saved!",
+  "comment_prompt": "💬 <b>Write your comment:</b>",
+  "result_actions": "💬 Leave a comment on your result or share it:",
+  "share_title": "📤 <b>Share your result:</b>",
+  "share_text": "🎮 <b>My Joker result: {score}/{total}!</b>\n\nTry it too — /start",
+  "share_tg": "📤 Share on Telegram",
+  "youth_rules": "👦 <b>Free game for youth!</b>\n\n📋 <b>Rules:</b>\n• You pick <b>3 of 4</b> cards\n• 3/3 correct → <b>5 000 so'm voucher</b>\n• 2/3 or less → <b>no voucher</b>\n• Daily limit: <b>10 questions</b>\n\n👇 <b>Choose a subject:</b>",
+  "pick_card": "🃏 Pick card 1 of 4 (0/3):",
+  "subject_pick": "🎯 <b>Subject: {subj_name}</b>\n🃏 Pick card 1 of 4 (0/3):",
+  "card_opened": "🃏 <b>Card {card_num} opened! (question {step}/3)</b>\n\n❓ {question}\n\n⏳ You have <b>20 seconds</b>:",
+  "card_taken": "⚠️ This card is already open! Pick another.",
+  "no_questions": "⚠️ No questions found. Try again later.",
+  "correct_reward": "✅ <b>Correct! +{reward} Joker points</b>",
+  "wrong_penalty": "❌ <b>Wrong answer! -{penalty} Joker points</b>",
+  "correct_short": "✅ <b>Well done, correct answer!</b>",
+  "wrong_short": "❌ <b>Sorry, wrong answer!</b>",
+  "time_up": "⏳ <b>Time is up!</b>",
+  "progress": "📊 Result: <b>{step}/3 questions</b> (correct: <b>{score}</b>)\n\n👇 <b>Pick the next card ({next_step}):</b>",
+  "youth_finish": "🏁 <b>Logic battle finished!</b>\n📊 Result: <b>{score}/3 correct</b>",
+  "win_voucher": "🎉 <b>CONGRATULATIONS! 3/3 CORRECT!</b> 🎉\n\n🎁 Your prize: <b>a {amount:,} so'm discount voucher!</b>\n🎫 Voucher code: <code>{code}</code>\n\n📍 Show it to the cashier in the store!",
+  "no_voucher": "📉 <b>Result: {score} of 3 correct.</b>\n\n<i>«You need 3/3 correct answers to get a voucher!»</i> 🎃",
+  "daily_left": "📅 Questions left today: <b>{remaining}/{limit}</b>\n\n• Each correct answer: <b>+100 Joker points</b>\n• Each wrong answer: <b>-100 Joker points</b>\n\n   🎫 {voucher_amount:,} so'm online voucher\n   📱 {mobile_amount:,} so'm mobile balance\n\n👇 <b>Choose a subject:</b>",
+  "daily_limit": "⏳ You have played {limit} questions today! Come back tomorrow.",
+  "kazus_intro": "⚖️ <b>CASE BATTLE</b>\n\n🎯 <b>Goal:</b> answer {count} real-life case questions\n💰 <b>Entry fee:</b> {fee:,} so'm\n🏆 <b>Prize:</b> {prize:,} so'm\n👥 <b>Minimum players:</b> {min_players}\n📋 <b>Questions:</b> {count} cases\n🎯 <b>Winning condition:</b> {min_correct}+ correct answers\n\n👇 <b>Do you want to join?</b>",
+  "kazus_join": "✅ Yes, I'm in ({fee:,} so'm)",
+  "kazus_payment": "💳 <b>PAYMENT DETAILS</b>\n\n💰 Payment amount: <b>{fee:,} so'm</b>\n💳 Card: <code>{card}</code>\n👤 Holder: {owner}\n\n📸 <b>After paying, send a screenshot of the receipt:</b>",
+  "kazus_admin_new": "💰 <b>CASE BATTLE — NEW PAYMENT!</b>\n\n👤 {name}\n🆔 <code>{user_id}</code>\n💰 Amount: <b>{fee:,} so'm</b>\n\nConfirm the payment?",
+  "kazus_sent": "⏳ <b>Your receipt has been sent to the admin!</b>",
+  "kazus_confirmed": "✅ <b>Your payment has been confirmed!</b>\n⏳ Waiting for {need} more players...",
+  "kazus_rejected": "❌ <b>Your receipt was rejected.</b>\nPlease try again.",
+  "kazus_starting": "⚖️ <b>CASE BATTLE IS STARTING!</b>\n\n📋 Questions: <b>{count} cases</b>\n🏆 Prize: <b>{prize:,} so'm</b>\n\n⏳ <b>The game starts in 5 seconds...</b>",
+  "kazus_all_done": "🏁 <b>You have answered all the questions!</b>\n\n📊 Correct: <b>{score}/{count}</b>",
+  "kazus_win": "🎉 <b>CONGRATULATIONS! YOU WON!</b> 🎉\n\n📊 Correct: <b>{score}/{count}</b>\n🏆 Prize: <b>{prize:,} so'm!</b>\n\nSend your card number:",
+  "kazus_finish": "🏁 <b>CASE BATTLE FINISHED</b>\n\n🏆 Winner: <b>{winner}</b>\n📊 Your result: <b>{score}/{count}</b>\n\n🔄 Join the next game!",
+  "kazus_none": "🏁 <b>CASE BATTLE FINISHED</b>\n\nUnfortunately, nobody gave <b>{min_correct}+ correct answers</b>.\n💰 <b>Your entry fee is refunded.</b>\n\nSend your card number:",
+  "kazus_no_q": "⚠️ Not enough case questions in the database.",
+  "duel_intro": "🤝 <b>DUEL WITH A FRIEND</b>\n\nPick a subject and send the invite link to your friend.",
+  "duel_created": "✅ <b>Duel created!</b>\n\n📚 {subject}\n🔗 {link}\n\nWaiting for an opponent.",
+  "duel_send": "📤 Send to a friend",
+  "duel_notfound": "❌ Duel not found!",
+  "duel_own": "⚠️ You cannot join your own duel.",
+  "duel_taken": "⚠️ Another opponent already joined this duel.",
+  "duel_busy": "⚠️ This duel is taken or finished.",
+  "duel_joined": "✅ You joined the duel. The game has started!",
+  "duel_rival_in": "🎉 Your opponent joined. The game has started!",
+  "duel_q": "🤝 <b>Duel {step}/{total}</b>\n\n❓ {question}",
+  "duel_answered": "This question has already been answered.",
+  "duel_over": "The duel is over.",
+  "duel_correct": "✅ Correct!",
+  "duel_wrong": "❌ Wrong!",
+  "duel_finish": "🏁 <b>Duel finished</b>\n\nYou: <b>{own}</b>\nOpponent: <b>{other}</b>\n\n{outcome}",
+  "duel_win": "🏆 You win!",
+  "duel_lose": "😔 Your opponent won.",
+  "duel_draw": "🤝 Draw!",
+  "duel_play_btn": "📤 Invite to a duel",
+  "daily_star": "🌟 <b>STAR OF THE DAY</b>\n\n👤 <b>{name}</b>\n⭐ Score: <b>{score}</b>",
+  "daily_star_empty": "🌟 <b>STAR OF THE DAY</b>\n\nEmpty for now. Be the first!",
+  "weekly_star": "🏆 <b>STAR OF THE WEEK</b>\n\n👤 <b>{name}</b>\n⭐ Score: <b>{score}</b>",
+  "weekly_star_empty": "🏆 <b>STAR OF THE WEEK</b>\n\nEmpty for now. Be the first!",
+  "bonus_got": "🎁 <b>Daily bonus!</b>\n\nYou received <b>+{bonus} Joker points</b>!\n\n🔥 Streak: <b>{streak}</b> days",
+  "bonus_done": "🎁 <b>Daily bonus</b>\n\nYou already claimed today's bonus! Come back tomorrow.",
+  "family_title": "👨‍👩‍👧 <b>FAMILY MODE</b>\n\n🔑 Family code: <code>{code}</code>\n👥 Members: <b>{count}</b>\n\n👇 Send the code to other family members:",
+  "family_new": "👨‍👩‍👧 <b>FAMILY MODE</b>\n\nCreate a family code and invite your family members!\n👇 <b>Create a code or join an existing one:</b>",
+  "family_create": "🆕 Create a new family",
+  "family_join": "🔗 Join with a code",
+  "family_created": "✅ <b>Family created!</b>\n\n🔑 Code: <code>{code}</code>\n\nSend this code to your family members.",
+  "family_ask": "🔑 Enter the family code (for example: <code>FAM-12345</code>):",
+  "family_bad": "❌ Wrong code format. For example: <code>FAM-12345</code>",
+  "family_notfound": "❌ No such family code found.",
+  "family_joined": "✅ You joined the family: <code>{code}</code>",
+  "voucher_notfound": "❌ <b>Voucher not found!</b>\nCode: <code>{code}</code>",
+  "voucher_used": "⚠️ <b>This voucher has been used!</b>\n🎫 Code: <code>{code}</code>\n📉 Amount: <b>{amount:,} so'm</b>",
+  "voucher_expired": "⚠️ <b>This voucher has expired!</b>\n🎫 Code: <code>{code}</code>",
+  "voucher_ok": "✅ <b>VOUCHER CONFIRMED!</b>\n\n🎁 Amount: <b>{amount:,} so'm</b>\n📉 Discount: <b>{discount:,} so'm</b>\n🛒 Purchase: <b>{purchase:,} so'm</b>",
+  "cashier_linked": "🎉 <b>You are now connected as a CASHIER!</b>",
+  "cashier_stale": "⚠️ <b>This cashier link has expired!</b>",
+  "cashier_only": "⚠️ Only a cashier or admin can activate it!",
+  "cashier_not": "You are not a cashier!",
+  "admin_not": "You are not an admin!",
+  "admin_welcome": "👑 <b>Welcome, Main Admin!</b>",
+  "admin_stats": "📊 Store discount statistics",
+  "admin_excel": "📑 Download Excel report",
+  "admin_cashier_link": "🔗 New cashier invite link",
+  "admin_cashiers": "👥 Cashier list",
+  "admin_game": "➕ Questions and game management",
+  "admin_play": "🎮 Play as a regular user",
+  "admin_add_one": "➕ Add a single question",
+  "admin_add_bulk": "📥 Add many questions (list)",
+  "admin_reset_seen": "🔄 Reset question history",
+  "admin_clear_queue": "🧹 Clear queue (Reset)",
+  "admin_back": "🔙 Back to admin panel",
+  "admin_game_title": "⚙️ <b>Questions and game management:</b>\n\n❓ Total questions: <b>{q_count}</b>\n⚖️ Case questions: <b>{kq_count}</b>\n\n👇 Choose an action:",
+  "admin_added": "✅ Question added!",
+  "admin_added_n": "✅ {added} questions added!",
+  "admin_fmt_err": "❌ Wrong format!\n<code>Question | Correct | Wrong1 | Wrong2 | Wrong3</code>",
+  "admin_add_prompt": "✍️ Format:\n<code>Question | Correct | Wrong1 | Wrong2 | Wrong3</code>",
+  "admin_bulk_prompt": "📥 One per line:\n<code>Question | Correct | Wrong1 | Wrong2 | Wrong3</code>",
+  "admin_seen_cleared": "✅ Question history cleared!",
+  "admin_check_v": "🔍 <b>Voucher check:</b>\n\nSend the voucher code (for example: <code>JKR-12345</code>):",
+  "admin_cashier_list": "👥 <b>Cashier list:</b>\n\nNo cashiers yet.",
+  "admin_cashier_list2": "👥 <b>Cashier list:</b>\n",
+  "admin_cashier_row": "Cashier {cid}",
+  "admin_cashier_del": "❌ Delete: {name}",
+  "admin_cashier_deleted": "✅ Cashier ({cid}) deleted!",
+  "admin_new_cashier": "✅ <b>New cashier connected!</b>\n👤 {name}\n🆔 <code>{user_id}</code>",
+  "admin_cashier_link_t": "🔗 <b>Invite link for a new cashier:</b>\n\n{link}\n\n👆 <i>Send this link to the cashier!</i>",
+  "admin_report": "🎫 <b>Today's QR vouchers:</b>\n\n• Scanned by a cashier: <b>{used}</b>\n• Total today: <b>{total:,} so'm</b>\n\n📈 <b>Overall figures:</b>\n• Vouchers issued: <b>{all_v}</b> (used: <b>{all_used}</b>)\n\n⚖️ <b>Case battle (today):</b>\n• Games: <b>{kazus}</b>",
+  "winner_card": "💳 <b>WINNER SENT A CARD NUMBER!</b>\n\n👤 {name}\n🆔 <code>{user_id}</code>\n🎮 Game: <b>{mode}</b>\n💰 Prize: <b>{prize:,} so'm</b>\n\n📎 Transfer the money and upload the receipt:",
+  "card_sent": "✅ <b>Your card number was sent to the admin!</b>\nThe admin will process the payment soon.",
+  "reminder": "🌟 <b>Test your knowledge!</b>\n\nNew questions are waiting for you today.\n\n👇 Press /start and play!"
+ }
 }
+
+LANG_CACHE = {}
+
+def set_lang_cache(user_id: int, lang: str):
+    if lang in TEXTS:
+        LANG_CACHE[user_id] = lang
+
+def lang_of(user_id: int) -> str:
+    lang = LANG_CACHE.get(user_id, "uz")
+    return lang if lang in TEXTS else "uz"
+
+def T(key: str, uid: int = 0) -> str:
+    """Kalitni foydalanuvchi tiliga o'giradi (sinxron, kesh orqali)."""
+    table = TEXTS.get(lang_of(uid)) or TEXTS["uz"]
+    if key in table:
+        return table[key]
+    for other in TEXTS.values():
+        if key in other:
+            return other[key]
+    return key
 
 async def get_user_language(user_id: int) -> str:
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute("SELECT language FROM users WHERE user_id = ?", (user_id,))
         row = await cur.fetchone()
-    return row[0] if row and row[0] in TEXTS else "uz"
+    lang = row[0] if row and row[0] in TEXTS else "uz"
+    set_lang_cache(user_id, lang)
+    return lang
 
 async def tr(user_id: int, key: str, **kwargs) -> str:
     lang = await get_user_language(user_id)
@@ -482,47 +891,47 @@ async def tr(user_id: int, key: str, **kwargs) -> str:
 def result_keyboard(score: int, total: int, question_id: int = 0):
     builder = InlineKeyboardBuilder()
     if question_id:
-        builder.button(text="💬 Izoh qoldirish", callback_data=f"comment_ask:{question_id}")
-    builder.button(text="📤 Natijani ulashish", callback_data=f"share_result:{score}:{total}")
-    builder.button(text="🏠 Asosiy menyu", callback_data="back_main")
+        builder.button(text=T("comment_btn", uid), callback_data=f"comment_ask:{question_id}")
+    builder.button(text=T("share_btn", uid), callback_data=f"share_result:{score}:{total}")
+    builder.button(text=T("main_menu", uid), callback_data="back_main")
     builder.adjust(1)
     return builder.as_markup()
 
 
 def main_menu(is_staff: bool = False):
     builder = InlineKeyboardBuilder()
-    builder.button(text="👦 Yoshlar uchun (Bepul • 3 savol)", callback_data="youth_choose_subj")
-    builder.button(text="🧠 Mantiqiy bellashuv (Joker pul)", callback_data="logic_intro")
-    builder.button(text="⚖️ Kazus bellashuvi (50k → 100k)", callback_data="kazus_intro")
-    builder.button(text="🤝 Do'st bilan duel", callback_data="duel_menu")
-    builder.button(text="🌟 Kun yulduzi", callback_data="show_daily_star")
-    builder.button(text="🏆 Hafta yulduzi", callback_data="show_weekly_star")
-    builder.button(text="👨‍👩‍👧 Oila rejimi", callback_data="family_menu")
-    builder.button(text="🎁 Kunlik bonus", callback_data="daily_bonus")
-    builder.button(text="🌐 Tilni tanlash", callback_data="language_menu")
+    builder.button(text=T("menu_youth", uid), callback_data="youth_choose_subj")
+    builder.button(text=T("menu_logic", uid), callback_data="logic_intro")
+    builder.button(text=T("menu_kazus", uid), callback_data="kazus_intro")
+    builder.button(text=T("menu_duel", uid), callback_data="duel_menu")
+    builder.button(text=T("menu_daily_star", uid), callback_data="show_daily_star")
+    builder.button(text=T("menu_weekly_star", uid), callback_data="show_weekly_star")
+    builder.button(text=T("menu_family", uid), callback_data="family_menu")
+    builder.button(text=T("menu_bonus", uid), callback_data="daily_bonus")
+    builder.button(text=T("menu_lang", uid), callback_data="language_menu")
     if is_staff:
-        builder.button(text="🔍 Vaucher tekshirish (Kassir)", callback_data="cashier_check_v")
+        builder.button(text=T("menu_cashier", uid), callback_data="cashier_check_v")
     builder.adjust(1)
     return builder.as_markup()
 
-def bosh_admin_kb():
+def bosh_admin_kb(uid: int = 0):
     builder = InlineKeyboardBuilder()
-    builder.button(text="📊 Do'kon Chegirmalar Statistikasi", callback_data="admin_store_stats")
-    builder.button(text="📑 Excel hisobot yuklab olish", callback_data="admin_excel_report")
-    builder.button(text="🔗 Yangi kassir taklif havolasi", callback_data="admin_cashier_link")
-    builder.button(text="👥 Ulangan kassirlar ro'yxati", callback_data="admin_list_cashiers")
-    builder.button(text="➕ Savollar va O'yin boshqaruvi", callback_data="admin_game_manage")
-    builder.button(text="🎮 Oddiy foydalanuvchi sifatida o'ynash", callback_data="admin_play_as_user")
+    builder.button(text=T("admin_stats", uid), callback_data="admin_store_stats")
+    builder.button(text=T("admin_excel", uid), callback_data="admin_excel_report")
+    builder.button(text=T("admin_cashier_link", uid), callback_data="admin_cashier_link")
+    builder.button(text=T("admin_cashiers", uid), callback_data="admin_list_cashiers")
+    builder.button(text=T("admin_game", uid), callback_data="admin_game_manage")
+    builder.button(text=T("admin_play", uid), callback_data="admin_play_as_user")
     builder.adjust(1)
     return builder.as_markup()
 
-def admin_questions_sub_kb():
+def admin_questions_sub_kb(uid: int = 0):
     builder = InlineKeyboardBuilder()
-    builder.button(text="➕ Bitta savol qo'shish", callback_data="admin_add_one")
-    builder.button(text="📥 Ko'p savol qo'shish (Ro'yxat)", callback_data="admin_add_bulk")
-    builder.button(text="🔄 Savollar tarixini tozalash", callback_data="admin_reset_seen")
-    builder.button(text="🧹 Navbatni tozalash (Reset)", callback_data="admin_clear_queue")
-    builder.button(text="🔙 Bosh Admin paneliga qaytish", callback_data="back_bosh_admin")
+    builder.button(text=T("admin_add_one", uid), callback_data="admin_add_one")
+    builder.button(text=T("admin_add_bulk", uid), callback_data="admin_add_bulk")
+    builder.button(text=T("admin_reset_seen", uid), callback_data="admin_reset_seen")
+    builder.button(text=T("admin_clear_queue", uid), callback_data="admin_clear_queue")
+    builder.button(text=T("admin_back", uid), callback_data="back_bosh_admin")
     builder.adjust(1)
     return builder.as_markup()
 
@@ -590,7 +999,7 @@ async def cmd_start(message: Message, state: FSMContext, bot: Bot):
                 pass
             return await message.answer(
                 "🎉 <b>Siz KASSIR sifatida ulandingiz!</b>",
-                reply_markup=main_menu(True),
+                reply_markup=main_menu(True, user_id),
                 parse_mode="HTML"
             )
         else:
@@ -615,7 +1024,7 @@ async def cmd_start(message: Message, state: FSMContext, bot: Bot):
     if user_id == ADMIN_ID:
         return await message.answer(
             "👑 <b>Xush kelibsiz, Bosh Admin!</b>",
-            reply_markup=bosh_admin_kb(),
+            reply_markup=bosh_admin_kb(user_id),
             parse_mode="HTML"
         )
 
@@ -623,18 +1032,19 @@ async def cmd_start(message: Message, state: FSMContext, bot: Bot):
 
 async def send_user_welcome(message: Message, user_id: int):
     staff = await is_cashier_or_admin(user_id)
-    safe_name = html.escape(message.from_user.first_name or "Do'stim")
+    safe_name = html.escape(message.from_user.first_name or T("friend", user_id))
     text = await tr(user_id, "welcome", name=safe_name)
     try:
-        await message.answer_photo(photo=BOOK_IMG_URL, caption=text, reply_markup=main_menu(staff), parse_mode="HTML")
+        await message.answer_photo(photo=BOOK_IMG_URL, caption=text, reply_markup=main_menu(staff, user_id), parse_mode="HTML")
     except Exception:
-        await message.answer(text, reply_markup=main_menu(staff), parse_mode="HTML")
+        await message.answer(text, reply_markup=main_menu(staff, user_id), parse_mode="HTML")
 
 @router.callback_query(F.data == "back_main")
 async def back_main(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     staff = await is_cashier_or_admin(callback.from_user.id)
-    await callback.message.answer(await tr(callback.from_user.id, "main"), reply_markup=main_menu(staff), parse_mode="HTML")
+    uid = callback.from_user.id
+    await callback.message.answer(await tr(uid, "main"), reply_markup=main_menu(staff, uid), parse_mode="HTML")
     await callback.answer()
 
 # =========================================================================
@@ -647,7 +1057,7 @@ async def cmd_admin(message: Message, state: FSMContext):
     await state.clear()
     await message.answer(
         "👑 <b>Xush kelibsiz, Bosh Admin!</b>",
-        reply_markup=bosh_admin_kb(),
+        reply_markup=bosh_admin_kb(user_id),
         parse_mode="HTML"
     )
 
@@ -658,7 +1068,7 @@ async def back_bosh_admin_cb(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.message.edit_text(
         "👑 <b>Xush kelibsiz, Bosh Admin!</b>",
-        reply_markup=bosh_admin_kb(),
+        reply_markup=bosh_admin_kb(user_id),
         parse_mode="HTML"
     )
     await callback.answer()
@@ -826,8 +1236,7 @@ async def cashier_check_v_cb(callback: CallbackQuery, state: FSMContext):
         return await callback.answer("Siz kassir emassiz!", show_alert=True)
     await state.set_state(GameStates.checking_voucher_code)
     await callback.message.answer(
-        "🔍 <b>Vaucherni tekshirish:</b>\n\n"
-        "QR-kodni skanerlang yoki kodni yozing (masalan: <code>JKR-12345</code>):",
+        T("admin_check_v", callback.from_user.id),
         parse_mode="HTML"
     )
     await callback.answer()
@@ -838,13 +1247,7 @@ async def cashier_check_v_cb(callback: CallbackQuery, state: FSMContext):
 @router.callback_query(F.data == "youth_choose_subj")
 async def youth_choose_subj(callback: CallbackQuery):
     text = (
-        "👦 <b>Yoshlar uchun bepul o'yin!</b>\n\n"
-        "📋 <b>Qoidalar:</b>\n"
-        "• 4 ta kartadan <b>3 tasini</b> tanlaysiz\n"
-        "• 3/3 to'g'ri → <b>5 000 so'm vaucher</b>\n"
-        "• 2/3 yoki kam → <b>vaucher yo'q</b>\n"
-        "• Kunlik limit: <b>10 savol</b>\n\n"
-        "👇 <b>Fan tanlang:</b>"
+        T("youth_rules", callback.from_user.id)
     )
     await callback.message.answer(text, reply_markup=subject_menu_kb("ysubj"), parse_mode="HTML")
     await callback.answer()
@@ -856,7 +1259,7 @@ async def youth_start_board(callback: CallbackQuery):
     youth_sessions[user_id] = {"subject": subj, "step": 0, "score": 0, "opened": {}, "current_card": None, "mode": "youth"}
     subj_name = SUBJECTS.get(subj, "🌐 Aralash")
     await callback.message.edit_text(
-        f"🎯 <b>Fan: {subj_name}</b>\n🃏 4 ta kartadan 1-kartani tanlang (0/3):",
+        T("subject_pick", user_id).format(subj_name=subj_name),
         reply_markup=get_4_cards_kb(user_id),
         parse_mode="HTML"
     )
@@ -899,10 +1302,10 @@ async def open_card(callback: CallbackQuery):
         builder.button(text=opt, callback_data=f"youth_ans:{is_correct}")
     builder.adjust(2)
 
-    text = (
-        f"🃏 <b>{card_num}-karta ochildi! ({session['step'] + 1}/3-savol)</b>\n\n"
-        f"❓ {html.escape(q['question'])}\n\n"
-        f"⏳ <b>20 soniya</b> vaqtingiz bor:"
+    text = T("card_opened", user_id).format(
+        card_num=card_num,
+        step=session['step'] + 1,
+        question=html.escape(q['question'])
     )
     msg = await callback.message.edit_text(text, reply_markup=builder.as_markup(), parse_mode="HTML")
 
@@ -922,7 +1325,7 @@ async def youth_timeout(message: Message, user_id: int, bot: Bot):
         if session.get("mode") == "logic":
             await update_balance(user_id, -WRONG_PENALTY, "Vaqt tugadi")
             await increment_daily_questions(user_id)
-        await proceed_youth_game(message, user_id, "⏳ <b>Vaqt tugadi!</b>", bot)
+        await proceed_youth_game(message, user_id, T("time_up", user_id), bot)
     except asyncio.CancelledError:
         pass
     except Exception:
@@ -940,7 +1343,7 @@ async def youth_check_answer(callback: CallbackQuery, bot: Bot):
     session = youth_sessions.get(user_id)
     if not session:
         staff = await is_cashier_or_admin(user_id)
-        return await callback.message.edit_text("🏠 Asosiy menyu:", reply_markup=main_menu(staff))
+        return await callback.message.edit_text("🏠 Asosiy menyu:", reply_markup=main_menu(staff, user_id))
 
     await callback.answer()
     is_correct = (callback.data.split(":")[1] == "1")
@@ -954,17 +1357,17 @@ async def youth_check_answer(callback: CallbackQuery, bot: Bot):
         if is_logic:
             await update_balance(user_id, CORRECT_REWARD, "To'g'ri javob")
             await increment_daily_questions(user_id)
-            status_line = f"✅ <b>To'g'ri javob! +{CORRECT_REWARD} Joker pul</b>"
+            status_line = T("correct_reward", user_id).format(reward=CORRECT_REWARD)
         else:
-            status_line = "✅ <b>Barakalla, to'g'ri javob!</b>"
+            status_line = T("correct_short", user_id)
     else:
         session["opened"][card_num] = "❌"
         if is_logic:
             await update_balance(user_id, -WRONG_PENALTY, "Xato javob")
             await increment_daily_questions(user_id)
-            status_line = f"❌ <b>Xato javob! -{WRONG_PENALTY} Joker pul</b>"
+            status_line = T("wrong_penalty", user_id).format(penalty=WRONG_PENALTY)
         else:
-            status_line = "❌ <b>Afsuski, xato javob!</b>"
+            status_line = T("wrong_short", user_id)
 
     await proceed_youth_game(callback.message, user_id, status_line, bot)
 
@@ -1002,7 +1405,7 @@ async def proceed_youth_game(message: Message, user_id: int, status_line: str, b
                 f"📊 Natija: <b>{score}/3 to'g'ri</b>\n"
                 f"💰 Joriy Joker pulingiz: <b>{bal:,}</b>"
             )
-            await message.edit_text(text, reply_markup=main_menu(staff), parse_mode="HTML")
+            await message.edit_text(text, reply_markup=main_menu(staff, user_id), parse_mode="HTML")
             return
 
         if score == 3:
@@ -1021,9 +1424,9 @@ async def proceed_youth_game(message: Message, user_id: int, status_line: str, b
                     await message.delete()
                 except Exception:
                     pass
-                await bot.send_photo(message.chat.id, qr_file, caption=caption, reply_markup=main_menu(staff), parse_mode="HTML")
+                await bot.send_photo(message.chat.id, qr_file, caption=caption, reply_markup=main_menu(staff, user_id), parse_mode="HTML")
             else:
-                await message.edit_text(caption, reply_markup=main_menu(staff), parse_mode="HTML")
+                await message.edit_text(caption, reply_markup=main_menu(staff, user_id), parse_mode="HTML")
         else:
             text = (
                 f"{status_line}\n\n"
@@ -1031,7 +1434,7 @@ async def proceed_youth_game(message: Message, user_id: int, status_line: str, b
                 f"🎰 Jokerning xabari:\n"
                 f"<i>«Vaucher olish uchun 3/3 to'g'ri javob kerak!»</i> 🎃"
             )
-            await message.edit_text(text, reply_markup=main_menu(staff), parse_mode="HTML")
+            await message.edit_text(text, reply_markup=main_menu(staff, user_id), parse_mode="HTML")
 
 # =========================================================================
 # 🧠 MANTIQIY BELLASHUV (JOKER PUL)
@@ -1116,7 +1519,7 @@ async def logic_subj(callback: CallbackQuery):
     remaining = await check_daily_limit(user_id)
     if remaining <= 0:
         return await callback.answer(
-            f"⏳ Bugun {DAILY_QUESTION_LIMIT} ta savol o'ynadingiz! Ertaga qaytib keling.",
+            T("daily_limit", user_id).format(limit=DAILY_QUESTION_LIMIT),
             show_alert=True
         )
 
@@ -1468,7 +1871,7 @@ async def duel_menu(callback: CallbackQuery):
         builder.button(text=name, callback_data=f"duel_subj:{code}")
     builder.button(text="🔙 Orqaga", callback_data="back_main")
     builder.adjust(2)
-    await callback.message.answer("🤝 <b>DO'ST BILAN DUEL</b>\n\nFan tanlang va taklif havolasini do'stingizga yuboring.", reply_markup=builder.as_markup(), parse_mode="HTML")
+    await callback.message.answer(T("duel_intro", callback.from_user.id), reply_markup=builder.as_markup(), parse_mode="HTML")
     await callback.answer()
 
 @router.callback_query(F.data.startswith("duel_subj:"))
@@ -1486,8 +1889,8 @@ async def duel_subj(callback: CallbackQuery, bot: Bot):
     me = await bot.get_me()
     link = f"https://t.me/{me.username}?start=duel_{duel_id}"
     kb = InlineKeyboardBuilder()
-    kb.button(text="📤 Do'stga yuborish", url=f"https://t.me/share/url?url={quote(link)}&text={quote('Joker dueliga qo‘shiling!')}")
-    kb.button(text="🔙 Asosiy menyu", callback_data="back_main")
+    kb.button(text=T("duel_send", callback.from_user.id), url=f"https://t.me/share/url?url={quote(link)}&text={quote('Joker dueliga qo‘shiling!')}")
+    kb.button(text=T("main_menu", callback.from_user.id), callback_data="back_main")
     kb.adjust(1)
     await callback.message.answer(f"✅ <b>Duel yaratildi!</b>\n\n📚 {SUBJECTS.get(subject, subject)}\n🔗 {link}\n\nRaqib qo'shilishi kutilmoqda.", reply_markup=kb.as_markup(), parse_mode="HTML")
     await callback.answer()
@@ -1510,8 +1913,8 @@ async def handle_duel_join(message: Message, duel_id: int, bot: Bot):
             await db.rollback(); return await message.answer("⚠️ Duelga boshqa raqib qo'shildi.")
         await db.commit()
     active_duels[duel_id] = {"subject": subject, "players": [creator_id, user_id], "step": 0, "scores": {creator_id: 0, user_id: 0}, "answered": set(), "lock": asyncio.Lock()}
-    await message.answer("✅ Duelga qo'shildingiz. O'yin boshlandi!", parse_mode="HTML")
-    await bot.send_message(creator_id, "🎉 Raqib qo'shildi. O'yin boshlandi!", parse_mode="HTML")
+    await message.answer(T("duel_joined", user_id), parse_mode="HTML")
+    await bot.send_message(creator_id, T("duel_rival_in", creator_id), parse_mode="HTML")
     await send_duel_question(bot, duel_id)
 
 async def send_duel_question(bot: Bot, duel_id: int):
@@ -1528,7 +1931,7 @@ async def send_duel_question(bot: Bot, duel_id: int):
         for i in range(1, 5):
             kb.button(text=q[f"opt{i}"], callback_data=f"duel_ans:{duel_id}:{game['step']}:{i}")
         kb.adjust(2)
-        await bot.send_message(uid, f"🤝 <b>Duel {game['step'] + 1}/{DUEL_QUESTION_COUNT}</b>\n\n❓ {html.escape(q['question'])}", reply_markup=kb.as_markup(), parse_mode="HTML")
+        await bot.send_message(uid, T("duel_q", uid).format(step=game["step"] + 1, total=DUEL_QUESTION_COUNT, question=html.escape(q["question"])), reply_markup=kb.as_markup(), parse_mode="HTML")
 
 @router.callback_query(F.data.startswith("duel_ans:"))
 async def duel_answer(callback: CallbackQuery, bot: Bot):
@@ -1563,8 +1966,13 @@ async def finish_duel(bot: Bot, duel_id: int, error: str = ""):
         await db.execute("UPDATE duels SET status = 'finished', finished_at = ? WHERE duel_id = ?", (datetime.now(UZ_TZ).strftime("%Y-%m-%d %H:%M:%S"), duel_id))
         await db.commit()
     for uid, own, other in ((p1, s1, s2), (p2, s2, s1)):
-        outcome = "🤝 Durrang!" if own == other else ("🏆 Siz g'olibsiz!" if own > other else "😔 Raqib g'olib bo'ldi.")
-        text = f"🏁 <b>Duel yakunlandi</b>\n\nSiz: <b>{own}</b>\nRaqib: <b>{other}</b>\n\n{outcome}"
+        if own == other:
+            outcome = T("duel_draw", uid)
+        elif own > other:
+            outcome = T("duel_win", uid)
+        else:
+            outcome = T("duel_lose", uid)
+        text = T("duel_finish", uid).format(own=own, other=other, outcome=outcome)
         if error: text += f"\n\n⚠️ {html.escape(error)}"
         await bot.send_message(uid, text, reply_markup=result_keyboard(own, DUEL_QUESTION_COUNT, game.get("question_id", 0)), parse_mode="HTML")
         await update_daily_star(uid, own)
@@ -1581,9 +1989,9 @@ async def show_daily_star(callback: CallbackQuery, bot: Bot):
             name = user.full_name or f"Foydalanuvchi {uid}"
         except Exception:
             name = f"Foydalanuvchi {uid}"
-        text = f"🌟 <b>KUN YULDUZI</b>\n\n👤 <b>{html.escape(name)}</b>\n⭐ Ball: <b>{score}</b>"
+        text = T("daily_star", callback.from_user.id).format(name=html.escape(name), score=score)
     else:
-        text = "🌟 <b>KUN YULDUZI</b>\n\nHozircha bo'sh. Siz birinchi bo'ling!"
+        text = T("daily_star_empty", callback.from_user.id)
     await callback.message.answer(text, parse_mode="HTML")
     await callback.answer()
 
@@ -1596,9 +2004,9 @@ async def show_weekly_star(callback: CallbackQuery, bot: Bot):
             name = user.full_name or f"Foydalanuvchi {uid}"
         except Exception:
             name = f"Foydalanuvchi {uid}"
-        text = f"🏆 <b>HAFTA YULDUZI</b>\n\n👤 <b>{html.escape(name)}</b>\n⭐ Ball: <b>{score}</b>"
+        text = T("weekly_star", callback.from_user.id).format(name=html.escape(name), score=score)
     else:
-        text = "🏆 <b>HAFTA YULDUZI</b>\n\nHozircha bo'sh. Siz birinchi bo'ling!"
+        text = T("weekly_star_empty", callback.from_user.id)
     await callback.message.answer(text, parse_mode="HTML")
     await callback.answer()
 
@@ -1610,9 +2018,9 @@ async def daily_bonus(callback: CallbackQuery):
     user_id = callback.from_user.id
     bonus = await check_daily_bonus(user_id)
     if bonus > 0:
-        text = f"🎁 <b>Kunlik bonus!</b>\n\nSizga <b>+{bonus} Joker pul</b> qo'shildi!\n\n🔥 Streak: <b>{bonus // 10}</b> kun"
+        text = T("bonus_got", user_id).format(bonus=bonus, streak=bonus // 10)
     else:
-        text = "🎁 <b>Kunlik bonus</b>\n\nSiz bugun allaqachon bonus oldingiz! Ertaga qaytib keling."
+        text = T("bonus_done", user_id)
     await callback.message.answer(text, parse_mode="HTML")
     await callback.answer()
 
@@ -1627,7 +2035,7 @@ async def language_menu(callback: CallbackQuery):
     builder.button(text="🔙 Orqaga", callback_data="back_main")
     builder.adjust(1)
     await callback.message.answer(
-        "🌐 <b>Tilni tanlang:</b>",
+        T("lang_title", callback.from_user.id),
         reply_markup=builder.as_markup(),
         parse_mode="HTML"
     )
@@ -1641,7 +2049,7 @@ async def set_lang(callback: CallbackQuery):
         await db.execute("UPDATE users SET language = ? WHERE user_id = ?", (lang, user_id))
         await db.commit()
     staff = await is_cashier_or_admin(user_id)
-    await callback.message.answer(await tr(user_id, "main"), reply_markup=main_menu(staff), parse_mode="HTML")
+    await callback.message.answer(await tr(user_id, "main"), reply_markup=main_menu(staff, user_id), parse_mode="HTML")
     await callback.answer(await tr(user_id, "lang_saved"), show_alert=True)
 
 # =========================================================================
@@ -1662,22 +2070,13 @@ async def family_menu(callback: CallbackQuery):
                 (family_code,)
             )
             members = await cur.fetchall()
-        text = (
-            f"👨‍👩‍👧 <b>OILA REJIMI</b>\n\n"
-            f"🔑 Oila kodi: <code>{family_code}</code>\n"
-            f"👥 A'zolar: <b>{len(members)} ta</b>\n\n"
-            f"👇 Boshqa oila a'zolariga kodni yuboring:"
-        )
+        text = T("family_title", user_id).format(code=family_code, count=len(members))
     else:
-        text = (
-            "👨‍👩‍👧 <b>OILA REJIMI</b>\n\n"
-            "Oila kodi yarating va oila a'zolarini taklif qiling!\n"
-            "👇 <b>Kod yaratish yoki mavjud kodga qo'shilish:</b>"
-        )
+        text = T("family_new", user_id)
 
     builder = InlineKeyboardBuilder()
-    builder.button(text="🆕 Yangi oila yaratish", callback_data="family_create")
-    builder.button(text="🔗 Kod orqali qo'shilish", callback_data="family_join")
+    builder.button(text=T("family_create", user_id), callback_data="family_create")
+    builder.button(text=T("family_join", user_id), callback_data="family_join")
     builder.button(text="🔙 Orqaga", callback_data="back_main")
     builder.adjust(1)
     await callback.message.answer(text, reply_markup=builder.as_markup(), parse_mode="HTML")
@@ -1695,8 +2094,7 @@ async def family_create(callback: CallbackQuery):
         )
         await db.commit()
     await callback.message.answer(
-        f"✅ <b>Oila yaratildi!</b>\n\n🔑 Kod: <code>{family_code}</code>\n\n"
-        f"Bu kodni oila a'zolariga yuboring.",
+        T("family_created", user_id).format(code=family_code),
         parse_mode="HTML"
     )
     await callback.answer()
@@ -1704,7 +2102,7 @@ async def family_create(callback: CallbackQuery):
 @router.callback_query(F.data == "family_join")
 async def family_join(callback: CallbackQuery, state: FSMContext):
     await state.set_state(GameStates.waiting_for_family_code)
-    await callback.message.answer("🔑 Oila kodini kiriting (masalan: <code>FAM-12345</code>):", parse_mode="HTML")
+    await callback.message.answer(T("family_ask", callback.from_user.id), parse_mode="HTML")
     await callback.answer()
 
 # =========================================================================
@@ -1759,7 +2157,7 @@ async def handle_text_inputs(message: Message, state: FSMContext, bot: Bot):
                 parts
             )
             await db.commit()
-        return await message.answer("✅ Savol qo'shildi!", reply_markup=admin_questions_sub_kb())
+        return await message.answer(T("admin_added", user_id), reply_markup=admin_questions_sub_kb(user_id))
 
     if user_id == ADMIN_ID and current_state == GameStates.adding_bulk_questions.state:
         await state.clear()
@@ -1774,7 +2172,7 @@ async def handle_text_inputs(message: Message, state: FSMContext, bot: Bot):
                     )
                     added += 1
             await db.commit()
-        return await message.answer(f"✅ {added} ta savol qo'shildi!", reply_markup=admin_questions_sub_kb())
+        return await message.answer(T("admin_added_n", user_id).format(added=added), reply_markup=admin_questions_sub_kb(user_id))
 
     if current_state == GameStates.checking_voucher_code.state or text.upper().startswith("JKR-"):
         if await is_cashier_or_admin(user_id):
@@ -1785,16 +2183,16 @@ async def handle_text_inputs(message: Message, state: FSMContext, bot: Bot):
     if current_state == GameStates.waiting_for_family_code.state:
         code = text.upper()
         if not code.startswith("FAM-"):
-            return await message.answer("❌ Kod formati noto'g'ri. Masalan: <code>FAM-12345</code>", parse_mode="HTML")
+            return await message.answer(T("family_bad", user_id), parse_mode="HTML")
         async with aiosqlite.connect(DB_PATH) as db:
             cur = await db.execute("SELECT 1 FROM family_members WHERE family_code = ? LIMIT 1", (code,))
             if not await cur.fetchone():
-                return await message.answer("❌ Bunday oila kodi topilmadi.")
+                return await message.answer(T("family_notfound", user_id))
             await db.execute("UPDATE users SET family_code = ? WHERE user_id = ?", (code, user_id))
             await db.execute("INSERT OR IGNORE INTO family_members (family_code, user_id, role, created_at) VALUES (?, ?, 'member', ?)", (code, user_id, datetime.now(UZ_TZ).strftime("%Y-%m-%d %H:%M:%S")))
             await db.commit()
         await state.clear()
-        return await message.answer(f"✅ Oilaga qo'shildingiz: <code>{code}</code>", parse_mode="HTML")
+        return await message.answer(T("family_joined", user_id).format(code=code), parse_mode="HTML")
 
     if current_state == GameStates.waiting_for_comment.state:
         data = await state.get_data()
@@ -1876,7 +2274,7 @@ async def admin_reset_seen_cb(callback: CallbackQuery):
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("DELETE FROM user_seen_questions")
         await db.commit()
-    await callback.answer("✅ Savollar tarixi tozalandi!", show_alert=True)
+    await callback.answer(T("admin_seen_cleared", callback.from_user.id), show_alert=True)
 
 @router.callback_query(F.data == "admin_clear_queue")
 async def admin_clear_queue_cb(callback: CallbackQuery):
@@ -1905,7 +2303,7 @@ async def auto_daily_report(bot: Bot):
             await bot.send_message(
                 ADMIN_ID,
                 f"🕘 <b>KECHKI HISOBOT (21:00)</b>\n\n{report_text}",
-                reply_markup=bosh_admin_kb(),
+                reply_markup=bosh_admin_kb(user_id),
                 parse_mode="HTML"
             )
         except Exception as e:
@@ -1928,9 +2326,7 @@ async def daily_reminder(bot: Bot):
             try:
                 await bot.send_message(
                     uid,
-                    "🌟 <b>Bilimingizni sinab ko'ring!</b>\n\n"
-                    "Bugun yangi savollar sizni kutmoqda.\n"
-                    "👇 /start bosing va o'ynang!",
+                    T("reminder", uid),
                     parse_mode="HTML"
                 )
             except Exception:
