@@ -888,7 +888,7 @@ async def tr(user_id: int, key: str, **kwargs) -> str:
     value = TEXTS.get(lang, TEXTS["uz"]).get(key, TEXTS["uz"].get(key, key))
     return value.format(**kwargs)
 
-def result_keyboard(score: int, total: int, question_id: int = 0):
+def result_keyboard(score: int, total: int, question_id: int = 0, uid: int = 0):
     builder = InlineKeyboardBuilder()
     if question_id:
         builder.button(text=T("comment_btn", uid), callback_data=f"comment_ask:{question_id}")
@@ -898,7 +898,7 @@ def result_keyboard(score: int, total: int, question_id: int = 0):
     return builder.as_markup()
 
 
-def main_menu(is_staff: bool = False):
+def main_menu(is_staff: bool = False, uid: int = 0):
     builder = InlineKeyboardBuilder()
     builder.button(text=T("menu_youth", uid), callback_data="youth_choose_subj")
     builder.button(text=T("menu_logic", uid), callback_data="logic_intro")
@@ -935,7 +935,7 @@ def admin_questions_sub_kb(uid: int = 0):
     builder.adjust(1)
     return builder.as_markup()
 
-def subject_menu_kb(target_prefix: str):
+def subject_menu_kb(target_prefix: str, uid: int = 0):
     builder = InlineKeyboardBuilder()
     for code, name in SUBJECTS.items():
         builder.button(text=name, callback_data=f"{target_prefix}:{code}")
@@ -1041,6 +1041,7 @@ async def send_user_welcome(message: Message, user_id: int):
 
 @router.callback_query(F.data == "back_main")
 async def back_main(callback: CallbackQuery, state: FSMContext):
+    uid = callback.from_user.id
     await state.clear()
     staff = await is_cashier_or_admin(callback.from_user.id)
     uid = callback.from_user.id
@@ -1935,6 +1936,7 @@ async def send_duel_question(bot: Bot, duel_id: int):
 
 @router.callback_query(F.data.startswith("duel_ans:"))
 async def duel_answer(callback: CallbackQuery, bot: Bot):
+    uid = callback.from_user.id
     _, duel_s, step_s, answer_s = callback.data.split(":")
     duel_id, step, answer = int(duel_s), int(step_s), int(answer_s)
     game = active_duels.get(duel_id)
@@ -1982,6 +1984,7 @@ async def finish_duel(bot: Bot, duel_id: int, error: str = ""):
 # =========================================================================
 @router.callback_query(F.data == "show_daily_star")
 async def show_daily_star(callback: CallbackQuery, bot: Bot):
+    uid = callback.from_user.id
     uid, score = await get_daily_star()
     if uid:
         try:
@@ -1997,6 +2000,7 @@ async def show_daily_star(callback: CallbackQuery, bot: Bot):
 
 @router.callback_query(F.data == "show_weekly_star")
 async def show_weekly_star(callback: CallbackQuery, bot: Bot):
+    uid = callback.from_user.id
     uid, score = await get_weekly_star()
     if uid:
         try:
