@@ -7,7 +7,6 @@ import os
 import html
 import time
 import csv
-import base64
 from io import StringIO
 from urllib.parse import quote
 from datetime import datetime, timedelta, timezone
@@ -22,11 +21,7 @@ from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
-from aiogram.utils.token import validate_token
 
-# =========================================================================
-# 📚 SAVOLLARNI savollar.py DAN O'QISH
-# =========================================================================
 try:
     import savollar
 except ImportError:
@@ -47,7 +42,6 @@ BOOK_IMG_URL = "https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=800&
 
 UZ_TZ = timezone(timedelta(hours=5))
 
-# ===== PUL SOZLAMALARI =====
 CORRECT_REWARD = 100
 WRONG_PENALTY = 100
 VOUCHER_THRESHOLD = 10000
@@ -58,8 +52,8 @@ MIN_PURCHASE_ANY = 10000
 DAILY_QUESTION_LIMIT = 20
 YOUTH_DAILY_LIMIT = 10
 VOUCHER_EXPIRE_DAYS = 30
+DAILY_BONUS = 50
 
-# ===== KAZUS SOZLAMALARI =====
 KAZUS_ENTRY_FEE = 50000
 KAZUS_PRIZE = 100000
 KAZUS_QUESTIONS_COUNT = 5
@@ -82,7 +76,13 @@ SUBJECTS = {
     "aralash": "🌐 Aralash (Barcha fanlar)"
 }
 
-CARD_EMOJIS = ["🎁", "🎈", "🌟", "🍎", "🚗", "🐶", "🎸", "💎", "🏀"]
+CARD_EMOJIS = ["📲", "🪏", "🏦", "👀"]
+
+LANGUAGES = {
+    "uz": "🇺🇿 O‘zbekcha",
+    "ru": "🇷🇺 Русский",
+    "en": "🇬🇧 English"
+}
 
 class GameStates(StatesGroup):
     checking_voucher_code = State()
@@ -92,10 +92,10 @@ class GameStates(StatesGroup):
     waiting_for_purchase_sum = State()
     waiting_for_card_number = State()
     waiting_for_kazus_payment = State()
+    waiting_for_comment = State()
+    waiting_for_family_code = State()
+    waiting_for_duel_subject = State()
 
-# =========================================================================
-# 📚 SAVOLLAR BAZASI — savollar.py DAN
-# =========================================================================
 def _get_attr(name, default=None):
     if savollar and hasattr(savollar, name):
         return getattr(savollar, name)
@@ -149,7 +149,7 @@ async def init_db():
         await db.execute("""CREATE TABLE IF NOT EXISTS questions
             (id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT UNIQUE, opt1 TEXT, opt2 TEXT, opt3 TEXT, opt4 TEXT, correct_opt INTEGER, subject TEXT DEFAULT 'aralash', difficulty TEXT DEFAULT 'easy')""")
         await db.execute("""CREATE TABLE IF NOT EXISTS users
-            (user_id INTEGER PRIMARY KEY, full_name TEXT DEFAULT '', role TEXT DEFAULT 'user', status TEXT DEFAULT 'none', pending_mode TEXT DEFAULT 'pay_2', pending_subject TEXT DEFAULT 'aralash', region TEXT DEFAULT '')""")
+            (user_id INTEGER PRIMARY KEY, full_name TEXT DEFAULT '', role TEXT DEFAULT 'user', status TEXT DEFAULT 'none', pending_mode TEXT DEFAULT 'pay_2', pending_subject TEXT DEFAULT 'aralash', region TEXT DEFAULT '', language TEXT DEFAULT 'uz', streak INTEGER DEFAULT 0, last_bonus_date TEXT, family_code TEXT DEFAULT '')""")
         await db.execute("""CREATE TABLE IF NOT EXISTS user_seen_questions
             (user_id INTEGER, question_id INTEGER, PRIMARY KEY (user_id, question_id))""")
         await db.execute("""CREATE TABLE IF NOT EXISTS vouchers
@@ -166,9 +166,22 @@ async def init_db():
             (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, full_name TEXT, status TEXT DEFAULT 'waiting', game_id INTEGER DEFAULT 0, paid INTEGER DEFAULT 0, created_at TEXT)""")
         await db.execute("""CREATE TABLE IF NOT EXISTS kazus_games
             (id INTEGER PRIMARY KEY AUTOINCREMENT, game_id INTEGER, winner_id INTEGER, prize INTEGER, created_at TEXT, finished_at TEXT)""")
+        await db.execute("""CREATE TABLE IF NOT EXISTS duels
+            (id INTEGER PRIMARY KEY AUTOINCREMENT, duel_id INTEGER UNIQUE, creator_id INTEGER, opponent_id INTEGER, subject TEXT, status TEXT DEFAULT 'waiting', created_at TEXT, finished_at TEXT)""")
+        await db.execute("""CREATE TABLE IF NOT EXISTS daily_stars
+            (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, date TEXT, score INTEGER, UNIQUE(user_id, date))""")
+        await db.execute("""CREATE TABLE IF NOT EXISTS comments
+            (id INTEGER PRIMARY KEY AUTOINCREMENT, question_id INTEGER, user_id INTEGER, text TEXT, created_at TEXT)""")
+        await db.execute("""CREATE TABLE IF NOT EXISTS family_members
+            (id INTEGER PRIMARY KEY AUTOINCREMENT, family_code TEXT, user_id INTEGER, role TEXT DEFAULT 'member', created_at TEXT)""")
+        await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_family_member_unique ON family_members(family_code, user_id)")
 
         migrations = [
             "ALTER TABLE users ADD COLUMN region TEXT DEFAULT ''",
+            "ALTER TABLE users ADD COLUMN language TEXT DEFAULT 'uz'",
+            "ALTER TABLE users ADD COLUMN streak INTEGER DEFAULT 0",
+            "ALTER TABLE users ADD COLUMN last_bonus_date TEXT",
+            "ALTER TABLE users ADD COLUMN family_code TEXT DEFAULT ''",
             "ALTER TABLE vouchers ADD COLUMN voucher_amount INTEGER DEFAULT 10000",
             "ALTER TABLE vouchers ADD COLUMN expires_at TEXT",
             "ALTER TABLE vouchers ADD COLUMN used_amount INTEGER DEFAULT 0",
@@ -179,8 +192,9 @@ async def init_db():
         for sql in migrations:
             try:
                 await db.execute(sql)
-            except Exception:
-                pass
+            except aiosqlite.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    logging.warning("Migratsiya xatosi: %s | %s", sql, exc)
 
         for subject, (easy_list, hard_list) in ALL_SUBJECT_SETS.items():
             for q in easy_list:
@@ -218,10 +232,9 @@ async def init_db():
         await db.commit()
 
 # =========================================================================
-# 📚 SAVOL OLISH (TO'G'RI JAVOB TASODIFIY JOYDA)
+# 📚 SAVOL OLISH (EASY + HARD 50/50)
 # =========================================================================
 async def get_fresh_question(user_ids: list, subject: str = "aralash", difficulty: str = "easy"):
-    # EASY va HARD aralash (50/50)
     if difficulty in ("easy", "hard"):
         difficulty = random.choice(["easy", "hard"])
     async with aiosqlite.connect(DB_PATH) as db:
@@ -286,7 +299,7 @@ def shuffle_question_options(q):
     }
 
 # =========================================================================
-# 🎫 VAUCHER YARATISH VA TEKSHIRISH
+# 🎫 VAUCHER
 # =========================================================================
 async def generate_qr_voucher(bot: Bot, user_id: int, voucher_amount: int) -> tuple:
     code = f"JKR-{random.randint(10000, 99999)}"
@@ -336,28 +349,17 @@ async def redeem_voucher_by_code(code: str, cashier_id: int) -> str:
         )
         row = await cursor.fetchone()
         if not row:
-            return f"❌ <b>Vaucher topilmadi!</b>\nKod: <code>{html.escape(code)}</code> mavjud emas."
+            return f"❌ <b>Vaucher topilmadi!</b>\nKod: <code>{html.escape(code)}</code>"
 
         v_user_id, v_amount, is_used, created_at, used_at, expires_at = row
         if is_used == 1:
-            return (
-                f"⚠️ <b>DIQQAT! BU VAUCHER ISHLATILGAN!</b>\n\n"
-                f"🎫 Kod: <code>{code}</code>\n"
-                f"📉 Chegirma: <b>{v_amount:,} so'm</b>\n"
-                f"🕒 Ishlatilgan vaqti: <b>{used_at or 'Avvalroq'}</b>\n"
-                f"❌ <i>Ikkinchi marta ishlatish mumkin emas!</i>"
-            )
+            return f"⚠️ <b>Bu vaucher ishlatilgan!</b>\n🎫 Kod: <code>{code}</code>\n📉 Summa: <b>{v_amount:,} so'm</b>"
 
         if expires_at:
             try:
                 exp_dt = datetime.strptime(expires_at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UZ_TZ)
                 if now > exp_dt:
-                    return (
-                        f"⚠️ <b>VAUCHER MUDDATI TUGAGAN!</b>\n\n"
-                        f"🎫 Kod: <code>{code}</code>\n"
-                        f"📅 Muddat: <b>{expires_at}</b>\n"
-                        f"❌ <i>Vaucher muddati o'tgan!</i>"
-                    )
+                    return f"⚠️ <b>Vaucher muddati tugagan!</b>\n🎫 Kod: <code>{code}</code>"
             except Exception:
                 pass
 
@@ -368,14 +370,78 @@ async def redeem_voucher_by_code(code: str, cashier_id: int) -> str:
         await db.commit()
 
     return (
-        f"✅ <b>VAUCHER HAQIQIY VA TASDIQLANDI!</b>\n"
+        f"✅ <b>VAUCHER TASDIQLANDI!</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"🎫 Vaucher kodi: <code>{code}</code>\n"
-        f"🎁 Vaucher summasi: <b>{v_amount:,} so'm</b>\n"
-        f"👤 Yutgan foydalanuvchi ID: <code>{v_user_id}</code>\n"
-        f"📅 Yaratilgan vaqti: {created_at}\n"
-        f"✅ Holati: <b>Faollashtirildi (1 martalik vaucher yopildi)</b>"
+        f"🎫 Kod: <code>{code}</code>\n"
+        f"🎁 Summa: <b>{v_amount:,} so'm</b>\n"
+        f"👤 Foydalanuvchi ID: <code>{v_user_id}</code>\n"
+        f"📅 Yaratilgan: {created_at}\n"
+        f"✅ Holati: <b>Faollashtirildi</b>"
     )
+
+# =========================================================================
+# 🏆 KUN VA HAFTA YULDUZI
+# =========================================================================
+async def get_daily_star():
+    today = datetime.now(UZ_TZ).strftime("%Y-%m-%d")
+    async with aiosqlite.connect(DB_PATH) as db:
+        cursor = await db.execute(
+            "SELECT user_id, score FROM daily_stars WHERE date = ? ORDER BY score DESC LIMIT 1",
+            (today,)
+        )
+        row = await cursor.fetchone()
+        if row:
+            return row[0], row[1]
+    return None, 0
+
+async def get_weekly_star():
+    week_ago = (datetime.now(UZ_TZ) - timedelta(days=7)).strftime("%Y-%m-%d")
+    async with aiosqlite.connect(DB_PATH) as db:
+        cursor = await db.execute(
+            "SELECT user_id, SUM(score) as total FROM daily_stars WHERE date >= ? GROUP BY user_id ORDER BY total DESC LIMIT 1",
+            (week_ago,)
+        )
+        row = await cursor.fetchone()
+        if row:
+            return row[0], row[1]
+    return None, 0
+
+async def update_daily_star(user_id: int, score: int):
+    today = datetime.now(UZ_TZ).strftime("%Y-%m-%d")
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO daily_stars (user_id, date, score) VALUES (?, ?, ?) "
+            "ON CONFLICT(user_id, date) DO UPDATE SET score = score + ?",
+            (user_id, today, score, score)
+        )
+        await db.commit()
+
+# =========================================================================
+# 🎁 KUNLIK BONUS VA STREAK
+# =========================================================================
+async def check_daily_bonus(user_id: int) -> int:
+    today = datetime.now(UZ_TZ).strftime("%Y-%m-%d")
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("SELECT streak, last_bonus_date FROM users WHERE user_id = ?", (user_id,))
+        row = await cur.fetchone()
+        if not row:
+            return 0
+        streak, last_date = row
+        if last_date == today:
+            return 0
+        yesterday = (datetime.now(UZ_TZ) - timedelta(days=1)).strftime("%Y-%m-%d")
+        if last_date == yesterday:
+            streak = (streak or 0) + 1
+        else:
+            streak = 1
+        bonus = DAILY_BONUS + (streak - 1) * 10
+        await db.execute(
+            "UPDATE users SET streak = ?, last_bonus_date = ? WHERE user_id = ?",
+            (streak, today, user_id)
+        )
+        await db.commit()
+    await update_balance(user_id, bonus, "Kunlik bonus")
+    return bonus
 
 # =========================================================================
 # 🤖 KLAVIATURALAR VA XOTIRA
@@ -385,14 +451,55 @@ youth_sessions = {}
 active_kazus_games = {}
 cashier_invite_tokens = set()
 selected_payout_id = {}
+active_duels = {}
+background_tasks = set()
+
+def spawn(coro):
+    task = asyncio.create_task(coro)
+    background_tasks.add(task)
+    task.add_done_callback(background_tasks.discard)
+    return task
 
 router = Router()
+
+TEXTS = {
+    "uz": {"welcome": "👋 Salom, <b>{name}</b>!\n\n📚 <b>Joker — Intellektual o'yinlar</b>\n\n👇 O'yin turini tanlang:", "main": "🏠 <b>Asosiy menyu:</b>", "lang_saved": "✅ Til o'zgartirildi.", "comment_saved": "✅ Izohingiz saqlandi!", "share": "📤 Natijani ulashish"},
+    "ru": {"welcome": "👋 Здравствуйте, <b>{name}</b>!\n\n📚 <b>Joker — интеллектуальные игры</b>\n\n👇 Выберите игру:", "main": "🏠 <b>Главное меню:</b>", "lang_saved": "✅ Язык изменён.", "comment_saved": "✅ Комментарий сохранён!", "share": "📤 Поделиться результатом"},
+    "en": {"welcome": "👋 Hello, <b>{name}</b>!\n\n📚 <b>Joker — Intellectual games</b>\n\n👇 Choose a game:", "main": "🏠 <b>Main menu:</b>", "lang_saved": "✅ Language changed.", "comment_saved": "✅ Comment saved!", "share": "📤 Share result"},
+}
+
+async def get_user_language(user_id: int) -> str:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("SELECT language FROM users WHERE user_id = ?", (user_id,))
+        row = await cur.fetchone()
+    return row[0] if row and row[0] in TEXTS else "uz"
+
+async def tr(user_id: int, key: str, **kwargs) -> str:
+    lang = await get_user_language(user_id)
+    value = TEXTS.get(lang, TEXTS["uz"]).get(key, TEXTS["uz"].get(key, key))
+    return value.format(**kwargs)
+
+def result_keyboard(score: int, total: int, question_id: int = 0):
+    builder = InlineKeyboardBuilder()
+    if question_id:
+        builder.button(text="💬 Izoh qoldirish", callback_data=f"comment_ask:{question_id}")
+    builder.button(text="📤 Natijani ulashish", callback_data=f"share_result:{score}:{total}")
+    builder.button(text="🏠 Asosiy menyu", callback_data="back_main")
+    builder.adjust(1)
+    return builder.as_markup()
+
 
 def main_menu(is_staff: bool = False):
     builder = InlineKeyboardBuilder()
     builder.button(text="👦 Yoshlar uchun (Bepul • 3 savol)", callback_data="youth_choose_subj")
     builder.button(text="🧠 Mantiqiy bellashuv (Joker pul)", callback_data="logic_intro")
     builder.button(text="⚖️ Kazus bellashuvi (50k → 100k)", callback_data="kazus_intro")
+    builder.button(text="🤝 Do'st bilan duel", callback_data="duel_menu")
+    builder.button(text="🌟 Kun yulduzi", callback_data="show_daily_star")
+    builder.button(text="🏆 Hafta yulduzi", callback_data="show_weekly_star")
+    builder.button(text="👨‍👩‍👧 Oila rejimi", callback_data="family_menu")
+    builder.button(text="🎁 Kunlik bonus", callback_data="daily_bonus")
+    builder.button(text="🌐 Tilni tanlash", callback_data="language_menu")
     if is_staff:
         builder.button(text="🔍 Vaucher tekshirish (Kassir)", callback_data="cashier_check_v")
     builder.adjust(1)
@@ -413,7 +520,6 @@ def admin_questions_sub_kb():
     builder = InlineKeyboardBuilder()
     builder.button(text="➕ Bitta savol qo'shish", callback_data="admin_add_one")
     builder.button(text="📥 Ko'p savol qo'shish (Ro'yxat)", callback_data="admin_add_bulk")
-    builder.button(text="⚡ Avto-generatordan 50 ta qo'shish", callback_data="admin_auto_gen")
     builder.button(text="🔄 Savollar tarixini tozalash", callback_data="admin_reset_seen")
     builder.button(text="🧹 Navbatni tozalash (Reset)", callback_data="admin_clear_queue")
     builder.button(text="🔙 Bosh Admin paneliga qaytish", callback_data="back_bosh_admin")
@@ -428,16 +534,16 @@ def subject_menu_kb(target_prefix: str):
     builder.adjust(2)
     return builder.as_markup()
 
-def get_9_cards_kb(user_id: int):
+def get_4_cards_kb(user_id: int):
     session = youth_sessions.get(user_id, {})
     opened = session.get("opened", {})
     builder = InlineKeyboardBuilder()
-    for i in range(1, 10):
+    for i in range(1, 5):
         if i in opened:
             builder.button(text=opened[i], callback_data="card_already_opened")
         else:
-            builder.button(text=f"{CARD_EMOJIS[i - 1]} {i}", callback_data=f"open_card:{i}")
-    builder.adjust(3)
+            builder.button(text=f"{CARD_EMOJIS[i - 1]}  {i}  ", callback_data=f"open_card:{i}")
+    builder.adjust(2)
     return builder.as_markup()
 
 async def is_cashier_or_admin(user_id: int) -> bool:
@@ -502,6 +608,10 @@ async def cmd_start(message: Message, state: FSMContext, bot: Bot):
                 parse_mode="HTML"
             )
 
+    if arg.startswith("duel_"):
+        duel_id = int(arg.replace("duel_", "").strip())
+        return await handle_duel_join(message, duel_id, bot)
+
     if user_id == ADMIN_ID:
         return await message.answer(
             "👑 <b>Xush kelibsiz, Bosh Admin!</b>",
@@ -514,11 +624,7 @@ async def cmd_start(message: Message, state: FSMContext, bot: Bot):
 async def send_user_welcome(message: Message, user_id: int):
     staff = await is_cashier_or_admin(user_id)
     safe_name = html.escape(message.from_user.first_name or "Do'stim")
-    text = (
-        f"👋 Salom, <b>{safe_name}</b>!\n\n"
-        f"📚 <b>Joker — Intellektual o'yinlar</b>\n\n"
-        f"👇 O'yin turini tanlang:"
-    )
+    text = await tr(user_id, "welcome", name=safe_name)
     try:
         await message.answer_photo(photo=BOOK_IMG_URL, caption=text, reply_markup=main_menu(staff), parse_mode="HTML")
     except Exception:
@@ -528,7 +634,7 @@ async def send_user_welcome(message: Message, user_id: int):
 async def back_main(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     staff = await is_cashier_or_admin(callback.from_user.id)
-    await callback.message.answer("🏠 <b>Asosiy menyu:</b>", reply_markup=main_menu(staff), parse_mode="HTML")
+    await callback.message.answer(await tr(callback.from_user.id, "main"), reply_markup=main_menu(staff), parse_mode="HTML")
     await callback.answer()
 
 # =========================================================================
@@ -727,16 +833,16 @@ async def cashier_check_v_cb(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
 
 # =========================================================================
-# 👦 YOSHLAR O'YINI (BEPUL, 3% VA 5% QR-VAUCHER)
+# 👦 YOSHLAR O'YINI (4 KARTA, 3/3 → 5000 VAUCHER)
 # =========================================================================
 @router.callback_query(F.data == "youth_choose_subj")
 async def youth_choose_subj(callback: CallbackQuery):
     text = (
         "👦 <b>Yoshlar uchun bepul o'yin!</b>\n\n"
         "📋 <b>Qoidalar:</b>\n"
-        "• 9 ta kartadan <b>3 tasini</b> tanlaysiz\n"
-        "• 2 ta to'g'ri → <b>3% chegirma</b>\n"
-        "• 3 ta to'g'ri → <b>5% chegirma</b>\n"
+        "• 4 ta kartadan <b>3 tasini</b> tanlaysiz\n"
+        "• 3/3 to'g'ri → <b>5 000 so'm vaucher</b>\n"
+        "• 2/3 yoki kam → <b>vaucher yo'q</b>\n"
         "• Kunlik limit: <b>10 savol</b>\n\n"
         "👇 <b>Fan tanlang:</b>"
     )
@@ -750,8 +856,8 @@ async def youth_start_board(callback: CallbackQuery):
     youth_sessions[user_id] = {"subject": subj, "step": 0, "score": 0, "opened": {}, "current_card": None, "mode": "youth"}
     subj_name = SUBJECTS.get(subj, "🌐 Aralash")
     await callback.message.edit_text(
-        f"🎯 <b>Fan: {subj_name}</b>\n🃏 1-kartani tanlang (0/3):",
-        reply_markup=get_9_cards_kb(user_id),
+        f"🎯 <b>Fan: {subj_name}</b>\n🃏 4 ta kartadan 1-kartani tanlang (0/3):",
+        reply_markup=get_4_cards_kb(user_id),
         parse_mode="HTML"
     )
     await callback.answer()
@@ -783,6 +889,7 @@ async def open_card(callback: CallbackQuery):
         return await callback.message.edit_text("⚠️ Savollar topilmadi. Keyinroq urinib ko'ring.")
 
     q = shuffle_question_options(q)
+    session["last_question_id"] = q.get("id", 0)
     options = [q["opt1"], q["opt2"], q["opt3"], q["opt4"]]
     correct_text = q[f"opt{q['correct_opt']}"]
 
@@ -801,7 +908,7 @@ async def open_card(callback: CallbackQuery):
 
     if user_id in active_timers:
         active_timers[user_id].cancel()
-    active_timers[user_id] = asyncio.create_task(youth_timeout(msg, user_id, callback.bot))
+    active_timers[user_id] = spawn(youth_timeout(msg, user_id, callback.bot))
 
 async def youth_timeout(message: Message, user_id: int, bot: Bot):
     try:
@@ -877,10 +984,15 @@ async def proceed_youth_game(message: Message, user_id: int, status_line: str, b
             f"📊 Natija: <b>{step}/3 savol</b> (To'g'ri: <b>{score} ta</b>)\n\n"
             f"👇 <b>Navbatdagi ({step + 1}-chi) kartani tanlang:</b>"
         )
-        await message.edit_text(text, reply_markup=get_9_cards_kb(user_id), parse_mode="HTML")
+        await message.edit_text(text, reply_markup=get_4_cards_kb(user_id), parse_mode="HTML")
     else:
         youth_sessions.pop(user_id, None)
         staff = await is_cashier_or_admin(user_id)
+        await update_daily_star(user_id, score)
+        try:
+            await message.answer("💬 Natija bo'yicha izoh qoldiring yoki ulashing:", reply_markup=result_keyboard(score, 3, session.get("last_question_id", 0)))
+        except Exception:
+            pass
 
         if is_logic:
             bal = await get_user_balance(user_id)
@@ -893,17 +1005,12 @@ async def proceed_youth_game(message: Message, user_id: int, status_line: str, b
             await message.edit_text(text, reply_markup=main_menu(staff), parse_mode="HTML")
             return
 
-        if score in (2, 3):
-            voucher_amount = 10000 if score == 3 else 5000
+        if score == 3:
+            voucher_amount = 5000
             qr_file, code = await generate_qr_voucher(bot, user_id, voucher_amount)
-            title = (
-                "🎉 <b>TABRIKLAYMIZ! 3/3 TO'G'RI!</b> 🎉"
-                if score == 3
-                else "👏 <b>YAXSHI NATIJA! 2/3 TO'G'RI!</b>"
-            )
             caption = (
                 f"{status_line}\n\n"
-                f"{title}\n\n"
+                f"🎉 <b>TABRIKLAYMIZ! 3/3 TO'G'RI!</b> 🎉\n\n"
                 f"🎁 Yutug'ingiz: <b>{voucher_amount:,} so'm chegirma vaucheri!</b>\n"
                 f"🎫 Vaucher kodi: <code>{code}</code>\n"
                 f"📅 Muddat: <b>{VOUCHER_EXPIRE_DAYS} kun</b>\n\n"
@@ -922,7 +1029,7 @@ async def proceed_youth_game(message: Message, user_id: int, status_line: str, b
                 f"{status_line}\n\n"
                 f"📉 <b>Natija: 3 tadan {score} ta to'g'ri.</b>\n\n"
                 f"🎰 Jokerning xabari:\n"
-                f"<i>«Yana bir bor urinib ko'r!»</i> 🎃"
+                f"<i>«Vaucher olish uchun 3/3 to'g'ri javob kerak!»</i> 🎃"
             )
             await message.edit_text(text, reply_markup=main_menu(staff), parse_mode="HTML")
 
@@ -1020,14 +1127,14 @@ async def logic_subj(callback: CallbackQuery):
     }
     await callback.message.edit_text(
         f"🎯 <b>Fan: {SUBJECTS.get(subj, '🌐 Aralash')}</b>\n"
-        f"🃏 1-kartani tanlang (0/3):",
-        reply_markup=get_9_cards_kb(user_id),
+        f"🃏 4 ta kartadan 1-kartani tanlang (0/3):",
+        reply_markup=get_4_cards_kb(user_id),
         parse_mode="HTML"
     )
     await callback.answer()
 
 # =========================================================================
-# ⚖️ KAZUS BELLASHUVI (50 000 KIRISH, 100 000 YUTUQ)
+# ⚖️ KAZUS BELLASHUVI
 # =========================================================================
 @router.callback_query(F.data == "kazus_intro")
 async def kazus_intro(callback: CallbackQuery):
@@ -1134,7 +1241,7 @@ async def kazus_approve(callback: CallbackQuery, bot: Bot):
         except Exception:
             pass
     else:
-        asyncio.create_task(launch_kazus_game(bot, waiting))
+        spawn(launch_kazus_game(bot, waiting))
 
 @router.callback_query(F.data.startswith("kazus_reject:"))
 async def kazus_reject(callback: CallbackQuery, bot: Bot):
@@ -1171,7 +1278,7 @@ async def launch_kazus_game(bot: Bot, players_rows):
         questions = await cur.fetchall()
 
         queue_ids = [r[0] for r in players_rows]
-        placeholders = ",".join("?" * len(queue_ids))
+        placeholders = ",".join("?" for _ in queue_ids)
         await db.execute(
             f"UPDATE kazus_queue SET status = 'playing', game_id = ? WHERE id IN ({placeholders})",
             [game_id] + queue_ids
@@ -1181,7 +1288,7 @@ async def launch_kazus_game(bot: Bot, players_rows):
     if len(questions) < KAZUS_QUESTIONS_COUNT:
         for uid, _ in players:
             try:
-                await bot.send_message(uid, "⚠️ Bazada yetarli kazus savollari yo'q. Admin bilan bog'laning.")
+                await bot.send_message(uid, "⚠️ Bazada yetarli kazus savollari yo'q.")
             except Exception:
                 pass
         return
@@ -1350,6 +1457,289 @@ async def finalize_kazus_game(bot: Bot, game_id: int):
     active_kazus_games.pop(game_id, None)
 
 # =========================================================================
+# 🤝 DUEL
+# =========================================================================
+DUEL_QUESTION_COUNT = 5
+
+@router.callback_query(F.data == "duel_menu")
+async def duel_menu(callback: CallbackQuery):
+    builder = InlineKeyboardBuilder()
+    for code, name in SUBJECTS.items():
+        builder.button(text=name, callback_data=f"duel_subj:{code}")
+    builder.button(text="🔙 Orqaga", callback_data="back_main")
+    builder.adjust(2)
+    await callback.message.answer("🤝 <b>DO'ST BILAN DUEL</b>\n\nFan tanlang va taklif havolasini do'stingizga yuboring.", reply_markup=builder.as_markup(), parse_mode="HTML")
+    await callback.answer()
+
+@router.callback_query(F.data.startswith("duel_subj:"))
+async def duel_subj(callback: CallbackQuery, bot: Bot):
+    subject = callback.data.split(":", 1)[1]
+    while True:
+        duel_id = random.randint(10000, 99999)
+        try:
+            async with aiosqlite.connect(DB_PATH) as db:
+                await db.execute("INSERT INTO duels (duel_id, creator_id, subject, status, created_at) VALUES (?, ?, ?, 'waiting', ?)", (duel_id, callback.from_user.id, subject, datetime.now(UZ_TZ).strftime("%Y-%m-%d %H:%M:%S")))
+                await db.commit()
+            break
+        except aiosqlite.IntegrityError:
+            continue
+    me = await bot.get_me()
+    link = f"https://t.me/{me.username}?start=duel_{duel_id}"
+    kb = InlineKeyboardBuilder()
+    kb.button(text="📤 Do'stga yuborish", url=f"https://t.me/share/url?url={quote(link)}&text={quote('Joker dueliga qo‘shiling!')}")
+    kb.button(text="🔙 Asosiy menyu", callback_data="back_main")
+    kb.adjust(1)
+    await callback.message.answer(f"✅ <b>Duel yaratildi!</b>\n\n📚 {SUBJECTS.get(subject, subject)}\n🔗 {link}\n\nRaqib qo'shilishi kutilmoqda.", reply_markup=kb.as_markup(), parse_mode="HTML")
+    await callback.answer()
+
+async def handle_duel_join(message: Message, duel_id: int, bot: Bot):
+    user_id = message.from_user.id
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        cur = await db.execute("SELECT creator_id, subject, status FROM duels WHERE duel_id = ?", (duel_id,))
+        row = await cur.fetchone()
+        if not row:
+            await db.rollback(); return await message.answer("❌ Duel topilmadi!")
+        creator_id, subject, status = row
+        if creator_id == user_id:
+            await db.rollback(); return await message.answer("⚠️ O'z duelingizga qo'shila olmaysiz.")
+        if status != "waiting":
+            await db.rollback(); return await message.answer("⚠️ Bu duel band yoki tugagan.")
+        cur = await db.execute("UPDATE duels SET opponent_id = ?, status = 'playing' WHERE duel_id = ? AND status = 'waiting'", (user_id, duel_id))
+        if cur.rowcount != 1:
+            await db.rollback(); return await message.answer("⚠️ Duelga boshqa raqib qo'shildi.")
+        await db.commit()
+    active_duels[duel_id] = {"subject": subject, "players": [creator_id, user_id], "step": 0, "scores": {creator_id: 0, user_id: 0}, "answered": set(), "lock": asyncio.Lock()}
+    await message.answer("✅ Duelga qo'shildingiz. O'yin boshlandi!", parse_mode="HTML")
+    await bot.send_message(creator_id, "🎉 Raqib qo'shildi. O'yin boshlandi!", parse_mode="HTML")
+    await send_duel_question(bot, duel_id)
+
+async def send_duel_question(bot: Bot, duel_id: int):
+    game = active_duels.get(duel_id)
+    if not game: return
+    q = await get_fresh_question(game["players"], game["subject"], "easy")
+    if not q: return await finish_duel(bot, duel_id, "Savollar topilmadi")
+    q = shuffle_question_options(q)
+    game["question_id"] = q["id"]
+    game["correct"] = q["correct_opt"]
+    game["answered"] = set()
+    for uid in game["players"]:
+        kb = InlineKeyboardBuilder()
+        for i in range(1, 5):
+            kb.button(text=q[f"opt{i}"], callback_data=f"duel_ans:{duel_id}:{game['step']}:{i}")
+        kb.adjust(2)
+        await bot.send_message(uid, f"🤝 <b>Duel {game['step'] + 1}/{DUEL_QUESTION_COUNT}</b>\n\n❓ {html.escape(q['question'])}", reply_markup=kb.as_markup(), parse_mode="HTML")
+
+@router.callback_query(F.data.startswith("duel_ans:"))
+async def duel_answer(callback: CallbackQuery, bot: Bot):
+    _, duel_s, step_s, answer_s = callback.data.split(":")
+    duel_id, step, answer = int(duel_s), int(step_s), int(answer_s)
+    game = active_duels.get(duel_id)
+    if not game or callback.from_user.id not in game["players"]:
+        return await callback.answer("Duel tugagan.", show_alert=True)
+    async with game["lock"]:
+        uid = callback.from_user.id
+        if step != game["step"] or uid in game["answered"]:
+            return await callback.answer("Bu savolga javob berilgan.", show_alert=True)
+        game["answered"].add(uid)
+        correct = answer == game["correct"]
+        if correct: game["scores"][uid] += 1
+        await callback.answer("✅ To'g'ri!" if correct else "❌ Xato!", show_alert=True)
+        try: await callback.message.edit_reply_markup(reply_markup=None)
+        except Exception: pass
+        if len(game["answered"]) == 2:
+            game["step"] += 1
+            if game["step"] >= DUEL_QUESTION_COUNT:
+                await finish_duel(bot, duel_id)
+            else:
+                await send_duel_question(bot, duel_id)
+
+async def finish_duel(bot: Bot, duel_id: int, error: str = ""):
+    game = active_duels.pop(duel_id, None)
+    if not game: return
+    p1, p2 = game["players"]
+    s1, s2 = game["scores"][p1], game["scores"][p2]
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("UPDATE duels SET status = 'finished', finished_at = ? WHERE duel_id = ?", (datetime.now(UZ_TZ).strftime("%Y-%m-%d %H:%M:%S"), duel_id))
+        await db.commit()
+    for uid, own, other in ((p1, s1, s2), (p2, s2, s1)):
+        outcome = "🤝 Durrang!" if own == other else ("🏆 Siz g'olibsiz!" if own > other else "😔 Raqib g'olib bo'ldi.")
+        text = f"🏁 <b>Duel yakunlandi</b>\n\nSiz: <b>{own}</b>\nRaqib: <b>{other}</b>\n\n{outcome}"
+        if error: text += f"\n\n⚠️ {html.escape(error)}"
+        await bot.send_message(uid, text, reply_markup=result_keyboard(own, DUEL_QUESTION_COUNT, game.get("question_id", 0)), parse_mode="HTML")
+        await update_daily_star(uid, own)
+
+# =========================================================================
+# 🌟 KUN VA HAFTA YULDUZI
+# =========================================================================
+@router.callback_query(F.data == "show_daily_star")
+async def show_daily_star(callback: CallbackQuery, bot: Bot):
+    uid, score = await get_daily_star()
+    if uid:
+        try:
+            user = await bot.get_chat(uid)
+            name = user.full_name or f"Foydalanuvchi {uid}"
+        except Exception:
+            name = f"Foydalanuvchi {uid}"
+        text = f"🌟 <b>KUN YULDUZI</b>\n\n👤 <b>{html.escape(name)}</b>\n⭐ Ball: <b>{score}</b>"
+    else:
+        text = "🌟 <b>KUN YULDUZI</b>\n\nHozircha bo'sh. Siz birinchi bo'ling!"
+    await callback.message.answer(text, parse_mode="HTML")
+    await callback.answer()
+
+@router.callback_query(F.data == "show_weekly_star")
+async def show_weekly_star(callback: CallbackQuery, bot: Bot):
+    uid, score = await get_weekly_star()
+    if uid:
+        try:
+            user = await bot.get_chat(uid)
+            name = user.full_name or f"Foydalanuvchi {uid}"
+        except Exception:
+            name = f"Foydalanuvchi {uid}"
+        text = f"🏆 <b>HAFTA YULDUZI</b>\n\n👤 <b>{html.escape(name)}</b>\n⭐ Ball: <b>{score}</b>"
+    else:
+        text = "🏆 <b>HAFTA YULDUZI</b>\n\nHozircha bo'sh. Siz birinchi bo'ling!"
+    await callback.message.answer(text, parse_mode="HTML")
+    await callback.answer()
+
+# =========================================================================
+# 🎁 KUNLIK BONUS
+# =========================================================================
+@router.callback_query(F.data == "daily_bonus")
+async def daily_bonus(callback: CallbackQuery):
+    user_id = callback.from_user.id
+    bonus = await check_daily_bonus(user_id)
+    if bonus > 0:
+        text = f"🎁 <b>Kunlik bonus!</b>\n\nSizga <b>+{bonus} Joker pul</b> qo'shildi!\n\n🔥 Streak: <b>{bonus // 10}</b> kun"
+    else:
+        text = "🎁 <b>Kunlik bonus</b>\n\nSiz bugun allaqachon bonus oldingiz! Ertaga qaytib keling."
+    await callback.message.answer(text, parse_mode="HTML")
+    await callback.answer()
+
+# =========================================================================
+# 🌐 TILNI TANLASH
+# =========================================================================
+@router.callback_query(F.data == "language_menu")
+async def language_menu(callback: CallbackQuery):
+    builder = InlineKeyboardBuilder()
+    for code, name in LANGUAGES.items():
+        builder.button(text=name, callback_data=f"set_lang:{code}")
+    builder.button(text="🔙 Orqaga", callback_data="back_main")
+    builder.adjust(1)
+    await callback.message.answer(
+        "🌐 <b>Tilni tanlang:</b>",
+        reply_markup=builder.as_markup(),
+        parse_mode="HTML"
+    )
+    await callback.answer()
+
+@router.callback_query(F.data.startswith("set_lang:"))
+async def set_lang(callback: CallbackQuery):
+    lang = callback.data.split(":")[1]
+    user_id = callback.from_user.id
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("UPDATE users SET language = ? WHERE user_id = ?", (lang, user_id))
+        await db.commit()
+    staff = await is_cashier_or_admin(user_id)
+    await callback.message.answer(await tr(user_id, "main"), reply_markup=main_menu(staff), parse_mode="HTML")
+    await callback.answer(await tr(user_id, "lang_saved"), show_alert=True)
+
+# =========================================================================
+# 👨‍👩‍👧 OILA REJIMI
+# =========================================================================
+@router.callback_query(F.data == "family_menu")
+async def family_menu(callback: CallbackQuery):
+    user_id = callback.from_user.id
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("SELECT family_code FROM users WHERE user_id = ?", (user_id,))
+        row = await cur.fetchone()
+        family_code = row[0] if row and row[0] else None
+
+    if family_code:
+        async with aiosqlite.connect(DB_PATH) as db:
+            cur = await db.execute(
+                "SELECT user_id FROM family_members WHERE family_code = ?",
+                (family_code,)
+            )
+            members = await cur.fetchall()
+        text = (
+            f"👨‍👩‍👧 <b>OILA REJIMI</b>\n\n"
+            f"🔑 Oila kodi: <code>{family_code}</code>\n"
+            f"👥 A'zolar: <b>{len(members)} ta</b>\n\n"
+            f"👇 Boshqa oila a'zolariga kodni yuboring:"
+        )
+    else:
+        text = (
+            "👨‍👩‍👧 <b>OILA REJIMI</b>\n\n"
+            "Oila kodi yarating va oila a'zolarini taklif qiling!\n"
+            "👇 <b>Kod yaratish yoki mavjud kodga qo'shilish:</b>"
+        )
+
+    builder = InlineKeyboardBuilder()
+    builder.button(text="🆕 Yangi oila yaratish", callback_data="family_create")
+    builder.button(text="🔗 Kod orqali qo'shilish", callback_data="family_join")
+    builder.button(text="🔙 Orqaga", callback_data="back_main")
+    builder.adjust(1)
+    await callback.message.answer(text, reply_markup=builder.as_markup(), parse_mode="HTML")
+    await callback.answer()
+
+@router.callback_query(F.data == "family_create")
+async def family_create(callback: CallbackQuery):
+    user_id = callback.from_user.id
+    family_code = f"FAM-{random.randint(10000, 99999)}"
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("UPDATE users SET family_code = ? WHERE user_id = ?", (family_code, user_id))
+        await db.execute(
+            "INSERT OR IGNORE INTO family_members (family_code, user_id, role, created_at) VALUES (?, ?, 'admin', ?)",
+            (family_code, user_id, datetime.now(UZ_TZ).strftime("%Y-%m-%d %H:%M:%S"))
+        )
+        await db.commit()
+    await callback.message.answer(
+        f"✅ <b>Oila yaratildi!</b>\n\n🔑 Kod: <code>{family_code}</code>\n\n"
+        f"Bu kodni oila a'zolariga yuboring.",
+        parse_mode="HTML"
+    )
+    await callback.answer()
+
+@router.callback_query(F.data == "family_join")
+async def family_join(callback: CallbackQuery, state: FSMContext):
+    await state.set_state(GameStates.waiting_for_family_code)
+    await callback.message.answer("🔑 Oila kodini kiriting (masalan: <code>FAM-12345</code>):", parse_mode="HTML")
+    await callback.answer()
+
+# =========================================================================
+# 💬 CHAT IZOHLARI
+# =========================================================================
+@router.callback_query(F.data.startswith("comment_ask:"))
+async def comment_ask(callback: CallbackQuery, state: FSMContext):
+    question_id = int(callback.data.split(":")[1])
+    await state.set_state(GameStates.waiting_for_comment)
+    await state.update_data(comment_question_id=question_id)
+    await callback.message.answer("💬 <b>Izohingizni yozing:</b>", parse_mode="HTML")
+    await callback.answer()
+
+# =========================================================================
+# 📤 NATIJANI ULASHISH
+# =========================================================================
+@router.callback_query(F.data.startswith("share_result:"))
+async def share_result(callback: CallbackQuery, bot: Bot):
+    parts = callback.data.split(":")
+    score = parts[1]
+    total = parts[2]
+    text = (
+        f"🎮 <b>Joker o'yinida natijam: {score}/{total}!</b>\n\n"
+        f"Sen ham sinab ko'r — /start"
+    )
+    me = await bot.get_me()
+    share_url = f"https://t.me/share/url?url={quote(f'https://t.me/{me.username}')}&text={quote(text)}"
+    builder = InlineKeyboardBuilder()
+    builder.button(text="📤 Telegram'da ulashish", url=share_url)
+    builder.button(text="🔙 Orqaga", callback_data="back_main")
+    builder.adjust(1)
+    await callback.message.answer("📤 <b>Natijani ulashish:</b>", reply_markup=builder.as_markup(), parse_mode="HTML")
+    await callback.answer()
+
+# =========================================================================
 # 📝 MATNLI BUYRUQLAR HANDLERI
 # =========================================================================
 @router.message(F.text & ~F.text.startswith("/"))
@@ -1391,6 +1781,34 @@ async def handle_text_inputs(message: Message, state: FSMContext, bot: Bot):
             await state.clear()
             res = await redeem_voucher_by_code(text, user_id)
             return await message.answer(res, parse_mode="HTML")
+
+    if current_state == GameStates.waiting_for_family_code.state:
+        code = text.upper()
+        if not code.startswith("FAM-"):
+            return await message.answer("❌ Kod formati noto'g'ri. Masalan: <code>FAM-12345</code>", parse_mode="HTML")
+        async with aiosqlite.connect(DB_PATH) as db:
+            cur = await db.execute("SELECT 1 FROM family_members WHERE family_code = ? LIMIT 1", (code,))
+            if not await cur.fetchone():
+                return await message.answer("❌ Bunday oila kodi topilmadi.")
+            await db.execute("UPDATE users SET family_code = ? WHERE user_id = ?", (code, user_id))
+            await db.execute("INSERT OR IGNORE INTO family_members (family_code, user_id, role, created_at) VALUES (?, ?, 'member', ?)", (code, user_id, datetime.now(UZ_TZ).strftime("%Y-%m-%d %H:%M:%S")))
+            await db.commit()
+        await state.clear()
+        return await message.answer(f"✅ Oilaga qo'shildingiz: <code>{code}</code>", parse_mode="HTML")
+
+    if current_state == GameStates.waiting_for_comment.state:
+        data = await state.get_data()
+        q_id = data.get("comment_question_id")
+        await state.clear()
+        if q_id:
+            async with aiosqlite.connect(DB_PATH) as db:
+                await db.execute(
+                    "INSERT INTO comments (question_id, user_id, text, created_at) VALUES (?, ?, ?, ?)",
+                    (q_id, user_id, text, datetime.now(UZ_TZ).strftime("%Y-%m-%d %H:%M:%S"))
+                )
+                await db.commit()
+            return await message.answer("✅ Izohingiz saqlandi!")
+
 
     async with aiosqlite.connect(DB_PATH) as db:
         cursor = await db.execute("SELECT status FROM users WHERE user_id = ?", (user_id,))
@@ -1451,12 +1869,6 @@ async def admin_add_bulk_cb(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-@router.callback_query(F.data == "admin_auto_gen")
-async def admin_auto_gen_cb(callback: CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        return
-    await callback.answer("⚡ Avto-generatsiya hozircha mavjud emas.", show_alert=True)
-
 @router.callback_query(F.data == "admin_reset_seen")
 async def admin_reset_seen_cb(callback: CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
@@ -1477,7 +1889,7 @@ async def admin_clear_queue_cb(callback: CallbackQuery):
     await admin_game_manage_cb(callback)
 
 # =========================================================================
-# 🕘 AVTOMATIK KUNLIK HISOBOT
+# 🕘 AVTOMATIK KUNLIK HISOBOT + ESLATMA
 # =========================================================================
 async def auto_daily_report(bot: Bot):
     while True:
@@ -1499,6 +1911,31 @@ async def auto_daily_report(bot: Bot):
         except Exception as e:
             logging.warning(f"Hisobot xatoligi: {e}")
 
+async def daily_reminder(bot: Bot):
+    while True:
+        now = datetime.now(UZ_TZ)
+        target = now.replace(hour=10, minute=0, second=0, microsecond=0)
+        if now >= target:
+            target += timedelta(days=1)
+        wait_seconds = (target - now).total_seconds()
+        await asyncio.sleep(wait_seconds)
+
+        async with aiosqlite.connect(DB_PATH) as db:
+            cursor = await db.execute("SELECT user_id FROM users WHERE role = 'user'")
+            users = await cursor.fetchall()
+
+        for (uid,) in users:
+            try:
+                await bot.send_message(
+                    uid,
+                    "🌟 <b>Bilimingizni sinab ko'ring!</b>\n\n"
+                    "Bugun yangi savollar sizni kutmoqda.\n"
+                    "👇 /start bosing va o'ynang!",
+                    parse_mode="HTML"
+                )
+            except Exception:
+                pass
+
 # =========================================================================
 # 🌐 WEB SERVER VA ISHGA TUSHIRISH
 # =========================================================================
@@ -1514,7 +1951,13 @@ async def web_server():
     site = web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
 
+def validate_config():
+    if not TOKEN or ":" not in TOKEN:
+        raise SystemExit("BOT_TOKEN noto'g'ri formatda!")
+    return True
+
 async def main():
+    validate_config()
     await init_db()
     bot = Bot(token=TOKEN)
     try:
@@ -1523,8 +1966,9 @@ async def main():
         pass
     dp = Dispatcher()
     dp.include_router(router)
-    asyncio.create_task(web_server())
-    asyncio.create_task(auto_daily_report(bot))
+    spawn(web_server())
+    spawn(auto_daily_report(bot))
+    spawn(daily_reminder(bot))
     print("🤖 Joker Bot ishga tushdi!")
     await dp.start_polling(bot)
 
